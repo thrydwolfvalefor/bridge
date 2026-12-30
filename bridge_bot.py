@@ -608,15 +608,23 @@ AA_HERE = {'of': None, 'v': None}
 
 
 def look_newest():
-    """Reads the versions out of the manifests on GitHub."""
+    """Reads the versions out of the manifests on GitHub: those of the newest commit, because the
+    file on "main" can be 5 minutes old there. The commit is asked for the way git does it, which
+    has no hourly limit."""
+    def get(url, size):
+        r = urllib.request.Request(url, headers={'User-Agent': 'git/2.0 (Bridge bot)', 'Cache-Control': 'no-cache'})
+        with urllib.request.urlopen(r, timeout=15) as f:
+            return f.read(size).decode('utf-8', 'replace')
     for key, repo in (('v', 'bridge'), ('aa', 'autoattack')):
+        repo = 'thrydwolfvalefor/' + repo
         try:
-            r = urllib.request.Request('https://raw.githubusercontent.com/thrydwolfvalefor/%s/main/manifest.txt?t=%d' % (repo, time.time()),
-                                       headers={'User-Agent': 'Bridge bot', 'Cache-Control': 'no-cache'})
-            with urllib.request.urlopen(r, timeout=15) as f:
-                m = re.search(r'^version=([\d.]+)', f.read(4000).decode('utf-8', 'replace'), re.M)
+            m = re.search(r'([0-9a-f]{40}) refs/heads/main\s', get('https://github.com/%s/info/refs?service=git-upload-pack' % repo, 1000000))
+            if not m or NEWEST.get(repo) == m.group(1):
+                continue
+            sha = m.group(1)
+            m = re.search(r'^version=([\d.]+)', get('https://raw.githubusercontent.com/%s/%s/manifest.txt' % (repo, sha), 4000), re.M)
             if m:
-                NEWEST[key] = m.group(1)
+                NEWEST[key], NEWEST[repo] = m.group(1), sha
         except (OSError, ValueError) as e:   # offline: keep the one known
             log.info('version of %s on GitHub: %s', repo, e)
 
@@ -1872,7 +1880,7 @@ def make_bot(cfg, game):
             self.restart = self.updating = False
             self.up, self.picks, self.tries, self.camera = {}, {}, {}, asyncio.Lock()
             self.on, self.shoot, self.last_on, self.fails, self.no_window = {}, set(), None, {}, 0
-            self.since, self.extra, self.junks, self.answers = {}, None, {}, {}
+            self.since, self.extra, self.junks, self.answers, self.versions = {}, None, {}, {}, None
             self.mtime = os.path.getmtime(__file__)
             self.exit_code = 0
 
@@ -1982,8 +1990,9 @@ def make_bot(cfg, game):
                 if farm and self.state['farms'].get(n) != farm:
                     self.state['farms'][n] = farm
                     save_json(STATE, self.state)
-            if now - NEWEST['at'] > 300:
-                NEWEST['at'] = now
+            here = {s.get('version') for s in st.values() if age(s, now) <= FRESH}, aa_version()
+            if now - NEWEST['at'] > 120 or here != self.versions:   # at once when something was updated here
+                NEWEST['at'], self.versions = now, here
                 self.looking = asyncio.create_task(asyncio.to_thread(look_newest))
             keep = min(14, float(cfg['clear_minutes'] or 0)) * 60   # Discord allows it for 15 min
             for uid, (it, at) in list(self.answers.items()):
