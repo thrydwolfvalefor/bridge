@@ -76,10 +76,12 @@ their columns): the bot only.
 v1.9.4 (Mark, 12-30: red curry, Reraise III and Instant Warp on the card): counted in the status file.
 v1.10.0 (Mark, 12-30: a Drop Junk button): bag = what is in the main inventory (not worn, not in a
 bazaar) and pool = the treasure pool, as "id:count,..." in the status file.
+v1.11.0 (Mark, 12-30: Yes for Reraise III and Warp, a Stock Up button, advice next to each item in
+Drop Junk): the bot, and item_notes.txt.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.10.0'
+_addon.version = '1.11.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

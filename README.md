@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.10.0**
+Current version: **1.11.0**
 
 ## Install
 
@@ -70,13 +70,15 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons: Farm DI, Home, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, Party & buffs, Command… for anything else on the allow list, Gear, Screenshot, New portrait, Update Bridge (gets the newest version if there is one, reloads Bridge and restarts the bot) and Drop Junk. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons: Farm DI, Home, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, Party & buffs, Command… for anything else on the allow list, Gear, Screenshot, New portrait, Update Bridge (gets the newest version if there is one, reloads Bridge and restarts the bot), Drop Junk and Stock Up. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
 **Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm beads`). If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads` do the same. While that farm runs, the card also shows your dragon totals, once an NPC has told you them: ask for your totals while Bridge is loaded. They are kept in `data/dragons_<Character>.txt`, and kills after that talk show as +N.
 
 **Home** warps the character home with AutoAttack's `aa warp`: the Warp spell if it can cast it, else the Warp Ring. If a farm is running, it asks first, then stops the farm. It doesn't warp in the middle of a fight.
 
-**Drop Junk** lists what could be junk in the main inventory and the treasure pool. Pick any of it, then **Always** (GardenHelper drops it now and every time) or **When full** (only while farming with 5 or fewer free slots). **Undo** takes the last choice back, but not items that are gone. Not listed: Rare/Ex items, gear (unless your item table sells it), your supplies, what the current farm is after, and anything your item table keeps, mails, ignores or drops already. It needs GardenHelper v2.62 or newer, which writes the changes into its item table (`gh drop add` / `full` / `remove`).
+**Stock Up** sends `aa buy stockup` (AutoAttack v9.29 or newer): the character travels to the shops and buys what is missing of 36 Prism Powder, 36 Silent Oil, 36 Red Curry Buns, 1 Instant Warp and 1 Instant Reraise III. If a farm is running, it asks first, then stops the farm. It only works for your `characters` and `farmers`.
+
+**Drop Junk** lists what could be junk in the main inventory and the treasure pool. Each item has advice: 🗑️ junk, 🤔 maybe, 💰 worth selling or ⭐ keep, and why. It comes from `item_notes.txt`, which Claude worked out from NPC prices, recipes (both from the LandSandBoat project, so about right) and NM pop items; it doesn't know auction prices. **Pick all 🗑️** picks everything called junk. Pick any of it, then **Always** (GardenHelper drops it now and every time) or **When full** (only while farming with 5 or fewer free slots). **Undo** takes the last choice back, but not items that are gone. Not listed: Rare/Ex items, gear (unless your item table sells it), your supplies, what the current farm is after, and anything your item table keeps, mails, ignores or drops already. It needs GardenHelper v2.62 or newer, which writes the changes into its item table (`gh drop add` / `full` / `remove`).
 
 The farm's progress is on the card itself. For AutoAttack's full text, use Command… with `aa farm status`. (The old **Farm status** button is still there for your own `buttons` list: `"show": "farm"`.)
 

@@ -41,7 +41,8 @@ FARM_STALE = 180    # s without a farm line before "AA stopped reporting"
 QUIET = 300         # s without alerts for a character after a command from Discord
 EXIT_SETUP, EXIT_RESTART = 3, 75
 
-# "farm": "di" starts the Domain Invasion farm, "home" warps home (both ask first when a farm is running).
+# "farm": "di" starts the Domain Invasion farm, "home" warps home,
+# "stockup" buys supplies (all ask first when a farm is running).
 # {farm} = the last farm AA reported (or the last "aa farm ..." sent from Discord).
 # "show": farm / party / gear answer from the status files without sending anything to the game;
 # screen and portrait take screenshots; update gets the newest Bridge, reloads it and restarts the bot.
@@ -63,6 +64,7 @@ BUTTONS = [
     {'label': 'New portrait', 'style': 'grey', 'show': 'portrait'},
     {'label': 'Update Bridge', 'style': 'grey', 'show': 'update'},
     {'label': 'Drop Junk', 'style': 'red', 'show': 'junk'},
+    {'label': 'Stock Up', 'style': 'green', 'farm': 'stockup'},
 ]
 DEFAULTS = {
     'token': '', 'channel': 'ffxi-bridge', 'characters': [],
@@ -117,7 +119,7 @@ class Game:
     """Bridge's files on this PC."""
 
     def __init__(self, data):
-        self.data, self.last, self.pos, self.items, self.kinds = data, {}, {}, None, None
+        self.data, self.last, self.pos, self.items, self.kinds, self.notes = data, {}, {}, None, None, None
 
     def statuses(self):
         d = os.path.join(self.data, 'status')
@@ -236,14 +238,24 @@ class Game:
             res[i] = (a, res.get(i, ('', False))[1])
         return res, None
 
+    def advice(self):
+        """Item id -> (K keep / S worth selling / M maybe / J junk, why), from item_notes.txt."""
+        if self.notes is None:
+            try:
+                with open(os.path.join(self.data, '..', 'item_notes.txt'), 'rb') as f:
+                    self.notes = {int(m.group(1)): m.groups()[1:] for m in re.finditer(r'^(\d+)\|([KSMJ])\|([^\r\n]*)', decode(f.read()), re.M)}
+            except OSError:
+                return {}
+        return self.notes
+
     def junk(self, name, s, farms=''):
-        """[(id, name, count, in the pool, action)] of what could be junk, and None; or None and why.
+        """[(id, name, count, in the pool, action, verdict, why)] of what could be junk, and None; or None and why.
         Left out: Rare/Ex, gear (unless the table sells it), supplies, what a farm is after, and
         everything the table keeps, mails, ignores or drops already."""
         table, why = self.item_table(name)
         if table is None:
             return None, why
-        names, kinds = self.item_names(), self.item_kinds()
+        names, kinds, notes = self.item_names(), self.item_kinds(), self.advice()
         if not names or not kinds:
             return None, "Windower's item list could not be read"
 
@@ -258,9 +270,9 @@ class Game:
                 continue
             if any(len(plain(x)) > 3 and plain(x) in farms for x in names[i]):
                 continue
-            res.append((i, names[i][0], bag.get(i, 0), pool.get(i, 0), action))
-        # no rule yet first, then the ones it sells
-        return sorted(res, key=lambda x: (x[4] != '', x[1].lower())), None
+            res.append((i, names[i][0], bag.get(i, 0), pool.get(i, 0), action, *notes.get(i, ('?', ''))))
+        # the junk first, then the maybes
+        return sorted(res, key=lambda x: ('JM?SK'.index(x[5]), x[1].lower())), None
 
     def augments(self, name):
         """Item id -> augments, from findAll's gear log (//find gear save); None when you have
@@ -318,6 +330,7 @@ class Game:
             return False
 
 
+VERDICTS = {'J': ('🗑️', 'Junk'), 'M': ('🤔', 'Maybe'), 'S': ('💰', 'Worth selling'), 'K': ('⭐', 'Keep'), '?': ('❔', 'No advice')}
 # Prism Powder, Silent Oil, Red Curry Bun (+1), Instant Reraise III, Instant Warp: never junk
 SUPPLIES = {4164, 4165, 5759, 5765, 6697, 4181}
 
@@ -676,8 +689,10 @@ def party_list(s):
 def bags_party(s, cfg):
     """Bags on the left, the party on the right, as a block of 31 letters a line: the phone puts
     fields under each other, but leaves this side by side."""
+    def yes(n):   # Rare: one or none
+        return None if n is None else 'Yes' if n else 'No'
     left = [('Inv', s.get('inventory')), ('Prism', s.get('prism_powder')), ('Oil', s.get('silent_oil')),
-            ('Curry', s.get('red_curry')), ('RR III', s.get('reraise3')), ('Warp', s.get('instant_warp'))]
+            ('Curry', s.get('red_curry')), ('RR III', yes(s.get('reraise3'))), ('Warp', yes(s.get('instant_warp')))]
     if cfg['show_gil']:
         left.append(('Gil', '{:,}'.format(int(s.get('gil') or 0))))
     left = ['%-6s %s' % (k, '-' if v is None else v) for k, v in left]
@@ -1920,7 +1935,7 @@ def make_bot(cfg, game):
                         await it.response.send_message('That button is from an older version.', ephemeral=True)
                         return
                     b = buttons[i]
-                    if (b.get('farm') == 'di' or any('{farm}' in c for c in b.get('commands', ()))) and own and name not in own:
+                    if (b.get('farm') in ('di', 'stockup') or any('{farm}' in c for c in b.get('commands', ()))) and own and name not in own:
                         await it.response.send_message('%s is not one of your farmers, kupo. If you mean it, type it in Command….' % name, ephemeral=True)
                         return
                     if b.get('show') == 'farm':
@@ -1930,7 +1945,9 @@ def make_bot(cfg, game):
                     elif b.get('farm') == 'di':
                         await self.farm_di(it, name, i, yes)
                     elif b.get('farm') == 'home':
-                        await self.home(it, to, i, yes)
+                        await self.leave_farm(it, to, i, yes, 'aa warp', 'warp home')
+                    elif b.get('farm') == 'stockup':
+                        await self.leave_farm(it, name, i, yes, 'aa buy stockup', 'go shopping')
                     elif b.get('show') == 'gear':
                         await self.gear(it, name)
                     elif b.get('show') == 'screen':
@@ -2379,6 +2396,10 @@ def make_bot(cfg, game):
                 k['picked'] = (k['picked'] - part) | {int(v) for v in (it.data or {}).get('values') or [] if v.isdigit() and int(v) in part}
                 await it.response.edit_message(**self.junk_view(name, k))
                 return
+            if do == 'pick':   # all that is called junk
+                k['picked'] = {x[0] for x in k['items'][:75] if x[5] == 'J'}
+                await it.response.edit_message(**self.junk_view(name, k))
+                return
             undo = do == 'undo'
             want = [x for x in (k['done'] if undo else k['items']) if undo or x[0] in k['picked']]
             why = self.offline(name) or (None if want else 'Pick something in the list first, kupo.')
@@ -2425,6 +2446,7 @@ def make_bot(cfg, game):
                 text.append(cut(k['note'], 1500))
             if items:
                 text.append('Pick what is junk, then press a button. It counts for all your characters.')
+                text.append('-# 🗑️ junk, 🤔 maybe, 💰 worth selling, ⭐ keep. Worked out by Claude from NPC prices, recipes and NM pops, not from auction prices.')
                 text.append('**Always**: dropped now and every time. **When full**: only while farming, with 75 or more of 80 in the bag.')
                 if k['picked']:
                     text.append('Picked: ' + cut(', '.join(x[1] for x in items if x[0] in k['picked']), 900))
@@ -2434,14 +2456,17 @@ def make_bot(cfg, game):
                 part = items[n:n + 25]
                 sel = discord.ui.Select(custom_id=cid(name, 'j:s%d' % (n // 25)), row=n // 25, min_values=0, max_values=len(part),
                                         placeholder='%d item%s: tap to pick' % (len(part), '' if len(part) == 1 else 's') + (' (%s to %s)' % (part[0][1], part[-1][1]) if len(items) > 25 else ''))
-                for i, label, bag, pool, action in part:
-                    where = ' + '.join(x for x in ('%d in the bag' % bag if bag else '', '%d in the treasure pool' % pool if pool else '') if x)
-                    sel.add_option(label=cut(label, 100), value=str(i), default=i in k['picked'],
-                                   description='%s, %s' % (where, 'sold in the garden now' if action == 'sell' else 'no rule yet'))
+                for i, label, bag, pool, action, verdict, why in part:
+                    where = ' + '.join(x for x in ('x%d' % bag if bag else '', '%d in the pool' % pool if pool else '') if x)
+                    icon, word = VERDICTS[verdict]
+                    sel.add_option(label=cut('%s  %s' % (label, where), 100), value=str(i), default=i in k['picked'], emoji=icon,
+                                   description=cut('%s%s%s' % (word, ': ' + why if why else '', ' (sold now)' if action == 'sell' else ''), 100))
                 v.add_item(sel)
             if items:
                 v.add_item(discord.ui.Button(label='Always', style=discord.ButtonStyle.danger, custom_id=cid(name, 'j:always'), row=3, disabled=not k['picked']))
                 v.add_item(discord.ui.Button(label='When full', style=discord.ButtonStyle.primary, custom_id=cid(name, 'j:full'), row=3, disabled=not k['picked']))
+            if any(x[5] == 'J' for x in items):
+                v.add_item(discord.ui.Button(label='Pick all 🗑️', style=discord.ButtonStyle.secondary, custom_id=cid(name, 'j:pick'), row=3))
             if k['done']:
                 v.add_item(discord.ui.Button(label='Undo', style=discord.ButtonStyle.secondary, custom_id=cid(name, 'j:undo'), row=3))
             return {'content': cut('\n'.join(text), 1990), 'view': v}
@@ -2465,8 +2490,8 @@ def make_bot(cfg, game):
                 return
             await self.run_commands(it, name, [cmd])
 
-        async def home(self, it, name, i, yes):
-            """aa warp: the Warp spell, else the Warp Ring. It ends a fight mode, but not a farm."""
+        async def leave_farm(self, it, name, i, yes, cmd, what):
+            """aa warp (the Warp spell, else the Warp Ring) or aa buy stockup: neither ends a farm by itself."""
             now = time.time()
             s = game.statuses().get(name) or {}
             f, a = farm_info(s, now), s.get('aa') or {}
@@ -2474,13 +2499,13 @@ def make_bot(cfg, game):
             if age(s, now) <= FRESH and (pop or a.get('mode') == 'farm'):
                 if not yes:
                     v = discord.ui.View(timeout=None)
-                    v.add_item(discord.ui.Button(label='Yes, warp home', style=discord.ButtonStyle.danger, custom_id=cid(name, 'y%d' % i)))
-                    await it.response.send_message('%s is farming %s. Stop that and warp home?' % (
-                        name, many(f['item']) if pop and f.get('item') else farming(a) or 'something'), view=v, ephemeral=True)
+                    v.add_item(discord.ui.Button(label='Yes, ' + what, style=discord.ButtonStyle.danger, custom_id=cid(name, 'y%d' % i)))
+                    await it.response.send_message('%s is farming %s. Stop that and %s?' % (
+                        name, many(f['item']) if pop and f.get('item') else farming(a) or 'something', what), view=v, ephemeral=True)
                     return
-                await self.run_commands(it, name, ['aa farm stop', 'wait 3', 'aa warp'])
+                await self.run_commands(it, name, ['aa farm stop', 'wait 3', cmd])
                 return
-            await self.run_commands(it, name, ['aa warp'])
+            await self.run_commands(it, name, [cmd])
 
         async def farm_status(self, it, name):
             now = time.time()
