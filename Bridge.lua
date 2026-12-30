@@ -91,16 +91,25 @@ v1.13.0 (Mark, 12-30: "a button 'Shutdown' that finishes current fight, warps ou
 mog garden, then does a shutdown"): //bridge shutdown, //bridge shutdown cancel.
 v1.13.1 (Mark, 12-30: AutoAttack's version at the bottom of the card): the bot only.
 v1.13.2 (Mark, 12-30: the GitHub version was older than the installed one): the bot only.
+v1.13.3 (Mark, 12-30: "it tried to send a shutdown command before the garden fully loaded"): waits until
+he can act; when the game refuses /shutdown it is sent again after 5 s (was 60 s).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.13.2'
+_addon.version = '1.13.3'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
 
 local B = {t_in = 0, t_st = 0, echo = 0}
 local Z = {gen = 0}   -- v1.13.0: the shutdown: step = what it is doing, failed = why it gave up
+-- v1.13.3: the game's answer to a /shutdown just sent (15:05:08 on 12-30, 13 s after the garden:
+-- "You cannot use that command at this time.")
+function Z.heard(s)
+    if not Z.sent or os.clock() - Z.sent > 5 then return end
+    if s:find('You cannot use that command', 1, true) then Z.no = 'busy'
+    elseif s:find('close the currently open window', 1, true) then Z.no = 'window' end
+end
 local DIR = windower.addon_path .. 'data/'
 
 local function mkdirs()
@@ -663,6 +672,7 @@ windower.register_event('incoming text', function(text)
     aa_heard(s)
     visitant_heard(s)
     dr_heard(text or '', s)
+    Z.heard(s)
     if os.clock() > B.echo then return end
     if s:find('[AA]', 1, true) or s:find('GardenHelper', 1, true) or s:find('MuleLogger', 1, true)
        or s:find('GearSwap', 1, true) or s:find('Bridge', 1, true) then out('  ' .. s) end
@@ -943,6 +953,11 @@ function Z.fighting()
     end
     return false
 end
+-- v1.13.3: he can act: loaded, no scene or menu talk (status 4)
+function Z.ready()
+    local p, m = windower.ffxi.get_player(), windower.ffxi.get_mob_by_target('me')
+    return p and m and m.x and Z.zone() ~= 0 and p.status ~= 4 and true or false
+end
 function Z.go(gen)
     local function sleep(s) return Z.sleep(gen, s) end
     -- 1. the fight at hand; the moment it is over AA is told to stop, before it finds the next one
@@ -1002,10 +1017,35 @@ function Z.go(gen)
         if not sleep(12) then return end   -- everything loads
     end
     -- 4. good night
+    -- v1.13.3: only once he could act for 3 s in a row (90 s at most: then it is tried anyway)
+    local t0, ok_t = os.clock(), nil
+    while os.clock() - t0 < 90 do
+        if not Z.ready() then
+            if Z.step ~= 'waiting for everything to load' then Z.set('waiting for everything to load') end
+            ok_t = nil
+        else
+            ok_t = ok_t or os.clock()
+            if os.clock() - ok_t >= 3 then break end
+        end
+        if not sleep(0.5) then return end
+    end
     Z.set('closing the game')
-    for _ = 1, 3 do
+    -- /shutdown is a toggle: sent again only when the game refused it, or a minute later
+    local sent, no = 0, 0
+    while sent < 3 and no < 20 do
+        Z.no, Z.sent = nil, os.clock()
         windower.send_command('input /shutdown')
-        if not sleep(60) then return end   -- half a minute where the game counts down
+        if not sleep(5) then return end
+        if Z.no then
+            no = no + 1
+            if no == 1 then Z.say('the game is not ready for it yet, trying again every few seconds') end
+            if Z.no == 'window' then windower.send_command('setkey escape down; wait 0.1; setkey escape up') end
+            local t1 = os.clock()
+            repeat if not sleep(1) then return end until Z.ready() or os.clock() - t1 > 30
+        else
+            sent = sent + 1
+            if not sleep(55) then return end   -- half a minute where the game counts down
+        end
     end
     return 'the game did not close'
 end
