@@ -1,6 +1,6 @@
-version=1.11.0
-file=Bridge.lua 46590
-file=README.md 12990
-file=bridge_bot.py 134821
+version=1.11.1
+file=Bridge.lua 46691
+file=README.md 13109
+file=bridge_bot.py 136845
 file=start_bot.bat 630
 file=item_notes.txt 319665

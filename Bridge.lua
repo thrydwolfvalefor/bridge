@@ -78,10 +78,11 @@ v1.10.0 (Mark, 12-30: a Drop Junk button): bag = what is in the main inventory (
 bazaar) and pool = the treasure pool, as "id:count,..." in the status file.
 v1.11.0 (Mark, 12-30: Yes for Reraise III and Warp, a Stock Up button, advice next to each item in
 Drop Junk): the bot, and item_notes.txt.
+v1.11.1 (Mark, 12-30: "LOTS of loot I don't need right now"): Drop Junk picks by kind; the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.11.0'
+_addon.version = '1.11.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

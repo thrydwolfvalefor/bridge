@@ -209,7 +209,7 @@ class Game:
         return self.kinds
 
     def item_table(self, name):
-        """GardenHelper's item table for this character: id -> (action, drop when full).
+        """GardenHelper's item table for this character: id -> (action, drop when full, type).
         None and why when it can't be used."""
         gh = os.path.join(self.data, '..', '..', 'GardenHelper')
 
@@ -231,11 +231,12 @@ class Game:
             a = re.search(r'\baction\s*=\s*"(\w*)"', m.group(4))
             v = a.group(1).lower() if a else None, re.search(r'\bdrop_when_full\s*=\s*"?true', m.group(4)) is not None
             if m.group(1):
-                res[int(m.group(1))] = (v[0] or '', v[1])
+                ty = re.search(r'\btype\s*=\s*"([^"]*)"', m.group(4))
+                res[int(m.group(1))] = (v[0] or '', v[1], ty.group(1) if ty else '')
             elif m.group(3).lower() == name.lower() and v[0] is not None:
                 mine[int(m.group(2))] = v[0]
         for i, a in mine.items():   # this character's own line wins
-            res[i] = (a, res.get(i, ('', False))[1])
+            res[i] = (a, *res.get(i, NO_RULE)[1:])
         return res, None
 
     def advice(self):
@@ -249,9 +250,9 @@ class Game:
         return self.notes
 
     def junk(self, name, s, farms=''):
-        """[(id, name, count, in the pool, action, verdict, why)] of what could be junk, and None; or None and why.
+        """[(id, name, count, in the pool, action, verdict, why, kind)] of what could be junk, and None; or None and why.
         Left out: Rare/Ex, gear (unless the table sells it), supplies, what a farm is after, and
-        everything the table keeps, mails, ignores or drops already."""
+        everything the table keeps, ignores or drops already."""
         table, why = self.item_table(name)
         if table is None:
             return None, why
@@ -264,13 +265,13 @@ class Game:
         res, bag, pool = [], dict(ids('bag')), dict(ids('pool'))
         farms = plain(farms)
         for i in dict.fromkeys([*pool, *bag]):
-            action, full = table.get(i, ('', False))
+            action, full, sort = table.get(i, NO_RULE)
             kind, rare = kinds.get(i, ('', True))
-            if i not in names or i in SUPPLIES or rare or full or action not in ('', 'sell') or kind in ('Armor', 'Weapon') and action != 'sell':
+            if i not in names or i in SUPPLIES or rare or full or action not in ('', 'sell', 'send') or kind in ('Armor', 'Weapon') and action != 'sell':
                 continue
             if any(len(plain(x)) > 3 and plain(x) in farms for x in names[i]):
                 continue
-            res.append((i, names[i][0], bag.get(i, 0), pool.get(i, 0), action, *notes.get(i, ('?', ''))))
+            res.append((i, names[i][0], bag.get(i, 0), pool.get(i, 0), action, *notes.get(i, ('?', '')), LOOT.get(sort, sort or 'Everything else')))
         # the junk first, then the maybes
         return sorted(res, key=lambda x: ('JM?SK'.index(x[5]), x[1].lower())), None
 
@@ -330,6 +331,12 @@ class Game:
             return False
 
 
+NO_RULE = ('', False, '')
+# GardenHelper's item types, in plain words
+LOOT = {'Leather': 'Hides and leather', 'Cook': 'Meat, eggs and other cooking', 'Bone': 'Bones, shells and claws', 'Alchemy': 'Alchemy',
+        'Cloth': 'Cloth and thread', 'Wood': 'Logs and lumber', 'Smith': 'Ore and metal', 'Gold': 'Gold, silver and gems', 'Food': 'Food',
+        'Fish': 'Fish', 'Fish_stackable': 'Fish', 'Fish_unstackable': 'Fish', 'Medicine': 'Medicine', 'Seeds': 'Seeds and plants',
+        'Crystals': 'Crystals', 'Geode': 'Geodes and fewells', 'Scroll': 'Scrolls', 'Weapon': 'Gear', 'Armor': 'Gear', 'Gear': 'Gear'}
 VERDICTS = {'J': ('🗑️', 'Junk'), 'M': ('🤔', 'Maybe'), 'S': ('💰', 'Worth selling'), 'K': ('⭐', 'Keep'), '?': ('❔', 'No advice')}
 # Prism Powder, Silent Oil, Red Curry Bun (+1), Instant Reraise III, Instant Warp: never junk
 SUPPLIES = {4164, 4165, 5759, 5765, 6697, 4181}
@@ -2394,10 +2401,13 @@ def make_bot(cfg, game):
             if do.startswith('s'):   # one of the lists: what is picked in it now
                 part = {x[0] for x in k['items'][int(do[1:]) * 25:int(do[1:]) * 25 + 25]}
                 k['picked'] = (k['picked'] - part) | {int(v) for v in (it.data or {}).get('values') or [] if v.isdigit() and int(v) in part}
+                k['kinds'] = []
                 await it.response.edit_message(**self.junk_view(name, k))
                 return
-            if do == 'pick':   # all that is called junk
-                k['picked'] = {x[0] for x in k['items'][:75] if x[5] == 'J'}
+            if do in ('pick', 'kind'):   # all that is called junk / whole kinds of loot at once
+                kinds = (it.data or {}).get('values') or []
+                k['kinds'] = kinds if do == 'kind' else []
+                k['picked'] = {x[0] for x in k['items'][:75] if (x[5] == 'J' and x[4] != 'send' if do == 'pick' else x[7] in kinds or '*' in kinds and x[5] != 'K')}
                 await it.response.edit_message(**self.junk_view(name, k))
                 return
             undo = do == 'undo'
@@ -2410,11 +2420,12 @@ def make_bot(cfg, game):
             verb = 'remove' if undo else 'add' if do == 'always' else 'full'
             log.info('%s (%s) -> %s: gh drop %s %s', it.user, it.user.id, name, verb, ', '.join(x[1] for x in want))
             pos = game.out_size(name)
-            cmds = ['gh drop %s %s' % (verb, re.sub(r'[^A-Za-z0-9]+', ' ', x[1]).strip()) for x in want]
+            # GardenHelper wants "force" for what its table mails (only for always)
+            cmds = ['gh drop %s %s%s' % (verb, re.sub(r'[^A-Za-z0-9]+', ' ', x[1]).strip(), ' force' if verb == 'add' and x[4] == 'send' else '') for x in want]
             game.send(name, cmds)
 
             def ok(t, i):   # as the table itself says now
-                a, full = t.get(i, ('', False))
+                a, full = t.get(i, NO_RULE)[:2]
                 return a != 'drop' and not full if undo else a == 'drop' if do == 'always' else full
             end, left = time.time() + 15 + 2 * len(want), want
             while left and time.time() < end:
@@ -2436,7 +2447,7 @@ def make_bot(cfg, game):
                 k['items'], k['done'] = k['items'] + did, [x for x in k['done'] if x[0] not in gone]
             else:
                 k['items'], k['done'] = [x for x in k['items'] if x[0] not in gone], did or k['done']
-            k['picked'], k['note'] = set(), note
+            k['picked'], k['kinds'], k['note'] = set(), [], note
             await it.edit_original_response(**self.junk_view(name, k))
 
         def junk_view(self, name, k):
@@ -2447,7 +2458,7 @@ def make_bot(cfg, game):
             if items:
                 text.append('Pick what is junk, then press a button. It counts for all your characters.')
                 text.append('-# 🗑️ junk, 🤔 maybe, 💰 worth selling, ⭐ keep. Worked out by Claude from NPC prices, recipes and NM pops, not from auction prices.')
-                text.append('**Always**: dropped now and every time. **When full**: only while farming, with 75 or more of 80 in the bag.')
+                text.append('**Always**: dropped now and every time. **When full**: only while farming, with 75 or more of 80 in the bag; otherwise still sold or mailed. Best for loot you just don\'t need now.')
                 if k['picked']:
                     text.append('Picked: ' + cut(', '.join(x[1] for x in items if x[0] in k['picked']), 900))
             else:
@@ -2456,19 +2467,26 @@ def make_bot(cfg, game):
                 part = items[n:n + 25]
                 sel = discord.ui.Select(custom_id=cid(name, 'j:s%d' % (n // 25)), row=n // 25, min_values=0, max_values=len(part),
                                         placeholder='%d item%s: tap to pick' % (len(part), '' if len(part) == 1 else 's') + (' (%s to %s)' % (part[0][1], part[-1][1]) if len(items) > 25 else ''))
-                for i, label, bag, pool, action, verdict, why in part:
+                for i, label, bag, pool, action, verdict, why, _ in part:
                     where = ' + '.join(x for x in ('x%d' % bag if bag else '', '%d in the pool' % pool if pool else '') if x)
                     icon, word = VERDICTS[verdict]
                     sel.add_option(label=cut('%s  %s' % (label, where), 100), value=str(i), default=i in k['picked'], emoji=icon,
-                                   description=cut('%s%s%s' % (word, ': ' + why if why else '', ' (sold now)' if action == 'sell' else ''), 100))
+                                   description=cut('%s%s%s' % (word, ': ' + why if why else '', {'sell': ' (sold now)', 'send': ' (mailed now)'}.get(action, '')), 100))
                 v.add_item(sel)
             if items:
-                v.add_item(discord.ui.Button(label='Always', style=discord.ButtonStyle.danger, custom_id=cid(name, 'j:always'), row=3, disabled=not k['picked']))
-                v.add_item(discord.ui.Button(label='When full', style=discord.ButtonStyle.primary, custom_id=cid(name, 'j:full'), row=3, disabled=not k['picked']))
+                kinds = Counter(x[7] for x in items)
+                sel = discord.ui.Select(custom_id=cid(name, 'j:kind'), row=3, min_values=0, max_values=min(25, len(kinds) + 1), placeholder='Pick by kind: hides, meat, bones...')
+                sel.add_option(label='All loot (%d)' % sum(x[5] != 'K' for x in items), value='*', description='Everything in the list but ⭐', default='*' in k.get('kinds', ()))
+                for kind, n in kinds.most_common(24):
+                    sel.add_option(label='%s (%d)' % (kind[:80], n), value=kind[:100], default=kind in k.get('kinds', ()),
+                                   description=cut(', '.join(x[1] for x in items if x[7] == kind), 100))
+                v.add_item(sel)
+                v.add_item(discord.ui.Button(label='Always', style=discord.ButtonStyle.danger, custom_id=cid(name, 'j:always'), row=4, disabled=not k['picked']))
+                v.add_item(discord.ui.Button(label='When full', style=discord.ButtonStyle.primary, custom_id=cid(name, 'j:full'), row=4, disabled=not k['picked']))
             if any(x[5] == 'J' for x in items):
-                v.add_item(discord.ui.Button(label='Pick all 🗑️', style=discord.ButtonStyle.secondary, custom_id=cid(name, 'j:pick'), row=3))
+                v.add_item(discord.ui.Button(label='Pick all 🗑️', style=discord.ButtonStyle.secondary, custom_id=cid(name, 'j:pick'), row=4))
             if k['done']:
-                v.add_item(discord.ui.Button(label='Undo', style=discord.ButtonStyle.secondary, custom_id=cid(name, 'j:undo'), row=3))
+                v.add_item(discord.ui.Button(label='Undo', style=discord.ButtonStyle.secondary, custom_id=cid(name, 'j:undo'), row=4))
             return {'content': cut('\n'.join(text), 1990), 'view': v}
 
         async def farm_di(self, it, name, i, yes):
