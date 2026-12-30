@@ -57,10 +57,11 @@ v1.7.1 (Mark, 12-30: "trim out the background ... head and shoulders"): the bot 
 v1.7.2 (Mark, 12-30: no gaps between the top lines): the bot only.
 v1.7.3 (Mark, 12-30: a more magical symbol for MP): the bot only.
 v1.7.4 (Mark, 12-30: name, job and activity together, then a space; another MP symbol): the bot only.
+v1.7.5 (Mark, 12-30: the newest version on GitHub next to yours): the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.7.4'
+_addon.version = '1.7.5'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

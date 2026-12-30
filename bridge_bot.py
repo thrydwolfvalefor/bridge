@@ -383,6 +383,32 @@ JOBS = dict(WAR='Warrior', MNK='Monk', WHM='White Mage', BLM='Black Mage', RDM='
             RUN='Rune Fencer')
 
 
+NEWEST = {'v': None, 'at': 0}   # Bridge's version on GitHub
+
+
+def look_newest():
+    """Reads the version out of the manifest on GitHub."""
+    try:
+        r = urllib.request.Request('https://raw.githubusercontent.com/thrydwolfvalefor/bridge/main/manifest.txt?t=%d' % time.time(),
+                                   headers={'User-Agent': 'Bridge bot', 'Cache-Control': 'no-cache'})
+        with urllib.request.urlopen(r, timeout=15) as f:
+            m = re.search(r'^version=([\d.]+)', f.read(4000).decode('utf-8', 'replace'), re.M)
+        if m:
+            NEWEST['v'] = m.group(1)
+    except (OSError, ValueError) as e:   # offline: keep the one known
+        log.info('version on GitHub: %s', e)
+
+
+def foot(s):
+    """'MarksPC · Bridge v1.7.4 (GitHub v1.7.5)'"""
+    out = PC
+    if s and s.get('version'):
+        out += ' · Bridge v' + s['version']
+        if NEWEST['v']:
+            out += ' (GitHub v%s)' % NEWEST['v']
+    return out
+
+
 def job_line(s):
     """'ML50 Warrior / LV59 Thief', 'LV75 Red Mage / LV37 Black Mage'."""
     m = re.match(r'([A-Z]{3})(\d*)(?:/([A-Z]{3})(\d*))?', str(s.get('job') or ''))
@@ -1174,7 +1200,7 @@ def make_bot(cfg, game):
         dead = s.get('status') == 'dead'
         col = 0x747F8D if not on else 0xD83C3E if dead else 0x3BA55D
         e = discord.Embed(colour=col)
-        e.set_footer(text=PC + (' · Bridge v%s' % s['version'] if s and s.get('version') else ''))
+        e.set_footer(text=foot(s))
         if not s:
             e.description = '**%s**\nNot seen yet, kupo.' % name
             return e
@@ -1340,6 +1366,9 @@ def make_bot(cfg, game):
                 if farm and self.state['farms'].get(n) != farm:
                     self.state['farms'][n] = farm
                     save_json(STATE, self.state)
+            if now - NEWEST['at'] > 300:
+                NEWEST['at'] = now
+                self.looking = asyncio.create_task(asyncio.to_thread(look_newest))
             await self.keep_books(st, now)
             await self.messages(st)
             self.maybe_portrait(st, now)
