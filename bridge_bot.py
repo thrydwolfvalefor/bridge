@@ -10,6 +10,7 @@ Every PC runs its own copy and shows its own characters. Several PCs can use one
 with one bot (same token) or a bot each: a button is answered only by the PC that posted it.
 """
 import asyncio
+import getpass
 import json
 import logging
 import os
@@ -32,11 +33,12 @@ QUIET = 300         # s without alerts for a character after a command from Disc
 EXIT_SETUP, EXIT_RESTART = 3, 75
 
 # {farm} = the last farm AA reported (or the last "aa farm ..." sent from Discord).
+# "show": "farm" answers from AA's farm status without sending anything to the game.
 # "confirm": asks first. "edit": opens the command box with the text filled in.
 # Your own list: "buttons" in bot_config.json (it replaces this one; 24 at most).
 BUTTONS = [
     {'label': 'Restart farm', 'style': 'green', 'commands': ['lua r autoattack', 'wait 8', 'aa farm {farm}']},
-    {'label': 'Farm status', 'style': 'blue', 'commands': ['aa farm status']},
+    {'label': 'Farm status', 'style': 'blue', 'show': 'farm'},
     {'label': 'Reload AA', 'style': 'grey', 'commands': ['lua r autoattack']},
     {'label': 'Top off pots', 'style': 'grey', 'commands': ['aa buy pots 72']},
     {'label': 'Stop AA', 'style': 'red', 'commands': ['aa stop']},
@@ -48,7 +50,8 @@ DEFAULTS = {
     'token': '', 'channel': 'ffxi-bridge', 'characters': [],
     'allowed_users': [],    # Discord user IDs that may press buttons, besides the bot's owner
     'owner_allowed': True,  # the bot's owner may press buttons / gets the alerts
-    'alerts': True, 'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
+    'alerts': True, 'alerts_off': [],   # kinds you don't want: start, item, idle, gone, back, dead, full, stop
+    'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
     'show_gil': False, 'card_seconds': 15, 'buttons': None,
 }
 log = logging.getLogger('bridge')
@@ -154,14 +157,106 @@ def farm_info(s, now):
         return None
     text = [l.strip() for l in lines[1:]]
     t = time.mktime(time.strptime(m.group(1), '%Y-%m-%d %H:%M:%S'))
-    farm = None
-    h = re.search(r'farm loop (.+?) -- ', text[0]) if text else None
+    f = {'running': not m.group(2), 'at': t, 'age': now - t, 'farm': None, 'lines': text}
+
+    def find(rx):
+        return next((x for x in (re.search(rx, l) for l in text) if x), None)
+    h = find(r'farm loop (.+?) -- (\d+) of (\d+) steps done')
     if h:
-        farm = h.group(1)
-        w = re.search(r': have \d+ of (\d+)\.$', text[0])
+        f.update(item=h.group(1), farm=h.group(1), done=int(h.group(2)), total=int(h.group(3)))
+        w = find(r': have (\d+)(?: of (\d+))?\.$')
         if w:
-            farm += ' ' + w.group(1)
-    return {'running': not m.group(2), 'age': now - t, 'farm': farm, 'lines': text}
+            f['have'] = int(w.group(1))
+            if w.group(2):
+                f['want'] = int(w.group(2))
+                f['farm'] += ' ' + w.group(2)
+        k = re.search(r'\), (.+?) pop (\d+)/(\d+);', h.string)
+        if k:
+            f.update(nm=k.group(1), got=int(k.group(2)), need=int(k.group(3)))
+    n = find(r'^now: step \d+ of \d+ -- (.+?) \([^()]*\), \w+ in[,;]')
+    if n:
+        f['now'] = n.group(1)
+    g = find(r'to get: (.+?)\.$')
+    if g:
+        f['missing'] = g.group(1).split(', ')
+    d = find(r'^still to do: (.+?)\.$')
+    if d:
+        f['next'] = d.group(1).split(', ')
+    e = find(r'^loop done in (about|at least) (\w+)')
+    if e:
+        f.update(eta=minutes(e.group(2)), eta_text=e.group(2), eta_min=e.group(1) == 'at least')
+    q = find(r'; all \d+: about (\w+)')
+    if q:
+        f['all'] = q.group(1)
+    return f
+
+
+def minutes(x):
+    """AA's '1h05m' / '26m' as minutes."""
+    m = re.fullmatch(r'(?:(\d+)h)?(\d+)m', x)
+    return int(m.group(1) or 0) * 60 + int(m.group(2)) if m else 0
+
+
+def first_up(x):
+    return x[:1].upper() + x[1:]
+
+
+def farm_text(f, full=False):
+    """The farm in a few lines (Discord markdown): on the card, and longer for Farm status."""
+    if not f.get('item'):   # AA's wording changed, or a farm of another kind
+        return '\n'.join(f['lines'])[:300]
+    total = max(1, f['total'])
+    pct = f['done'] * 100 // total
+    n = (pct + 5) // 10
+    out = ['🟩' * n + '⬛' * (10 - n) + ' **%d%%**' % pct]
+    live = f['running'] and f['age'] < 90
+    if live:
+        out[0] += ' · step %d of %d' % (min(f['done'] + 1, total), total)
+        if f.get('now'):
+            out.append('⚔️ ' + first_up(f['now']))
+    else:
+        out[0] += ' · %d of %d steps' % (f['done'], total)
+    if f.get('need'):
+        out.append('🔑 %s pop **%d/%d**' % (f['nm'], f['got'], f['need']))
+        if full and f.get('missing'):
+            out[-1] += ', still need: ' + ', '.join(f['missing'])
+    if full and f.get('next'):
+        more = len(f['next']) - 3
+        out.append('📜 Next: ' + ', '.join(f['next'][:3]) + (' (+%d more)' % more if more > 0 else ''))
+    if live:
+        last = f.get('want') and f.get('have', 0) + 1 >= f['want']
+        if f.get('eta') is None:
+            out.append('⏳ Still learning how long this loop takes')
+        else:
+            out.append('⏳ **%s%s** left, %s <t:%d:t>' % (f['eta_text'], '+' if f['eta_min'] else '',
+                                                        'farm done around' if last else 'next loop starts around', f['at'] + f['eta'] * 60))
+        if f.get('all') and not last:
+            out.append('🏁 All %d in about %s' % (f['want'], f['all']))
+    return '\n'.join(out)
+
+
+def farm_title(f):
+    if not f.get('item'):
+        return '🌾 Farm'
+    have = ' · %d%s' % (f['have'], ' of %d' % f['want'] if f.get('want') else '') if 'have' in f else ''
+    return '🌾 ' + f['item'] + have
+
+
+def answer(lines, n=12, size=1700):
+    """The game's answer: the start of it, without the date and the addon / character names."""
+    out = [re.sub(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\s*', '', l) for l in lines]
+    out = [re.sub(r'^(\[AA\]\s*)(?:[A-Z][a-z]+: )?', '', l).replace('`', "'").strip() for l in out]
+    out = [l for l in out if l]
+    keep, left = [], size
+    for l in out[:n]:
+        if len(l) > left:
+            break
+        keep.append(l)
+        left -= len(l) + 1
+    if not keep and out:
+        keep = [out[0][:size]]
+    more = len(out) - len(keep)
+    return '\n'.join(keep), more
 
 
 def farm_command(cmd):
@@ -171,11 +266,32 @@ def farm_command(cmd):
         return m.group(1).strip()
 
 
+def short(n):
+    n = int(n or 0)
+    return '%.1fM' % (n / 1e6) if n >= 999950 else '%.1fk' % (n / 1e3) if n >= 1000 else str(n)
+
+
+def pace(s):
+    """EP an hour and DPS, as measured by Bridge."""
+    r, d, out = s.get('rates') or {}, s.get('dps') or {}, []
+    k = next((k for k in ('ep', 'cp', 'xp') if r.get(k)), None)
+    if k:
+        out.append('📈 **%s** %s/hr' % (short(r[k]), k.upper()))
+    if d.get('party'):
+        out.append('💥 **%s** DPS' % short(d['party']) + (' (%s %s)' % (s.get('name'), short(d['me'])) if d.get('me') and d['me'] != d['party'] else ''))
+    return ' · '.join(out)
+
+
+def doing(a):
+    return {'fight': 'aa fight', 'pull': 'aa pull', 'assist': 'aa assist', 'farm': 'aa farm'}.get(a.get('mode'), 'AutoAttack')
+
+
 class Watcher:
     """Turns the statuses into alerts. Each alert comes once, until the state clears."""
+    IDLE, ITEM_GAP = 300, 600
 
-    def __init__(self):
-        self.seen, self.first, self.flags, self.quiet = {}, {}, {}, {}
+    def __init__(self, off=()):
+        self.seen, self.first, self.flags, self.quiet, self.off = {}, {}, {}, {}, set(off)
 
     def step(self, statuses, watched, now):
         for n, s in statuses.items():
@@ -185,44 +301,97 @@ class Watcher:
                 self.seen[n] = now
         res = []
         for n in watched:
-            s = statuses.get(n)
-            if not s or n not in self.seen:   # not online since the bot started
-                continue
-            on = age(s, now) <= FRESH
-            f = farm_info(s, now)
-            fl = self.flags.setdefault(n, {})
-
-            def flag(key, cond, text):
-                if cond and not fl.get(key) and now >= self.quiet.get(n, 0):
-                    res.append(text)
-                fl[key] = bool(cond)
-            gone = now - self.seen[n] > OFFLINE_ALERT
-            # another character logged in since: a character change, not a crash
-            swapped = any(o != n and now - t <= FRESH and self.first.get(o, 0) > self.seen[n] for o, t in self.seen.items())
-            flag('gone', gone and not swapped, '**%s** went offline %d min ago (game closed, crashed or logged out). Last seen in %s.' % (
-                n, (now - self.seen[n]) // 60, s.get('zone')))
-            if not on:
-                continue
-            flag('dead', s.get('status') == 'dead', '**%s** is dead in %s.' % (n, s.get('zone')))
-            m = re.match(r'(\d+)/(\d+)$', str(s.get('inventory')))
-            flag('full', m and int(m.group(2)) > 0 and int(m.group(1)) >= int(m.group(2)), "**%s**'s inventory is full (%s)." % (n, s.get('inventory')))
-            if f:
-                if f['running'] and f['age'] < 90:
-                    fl['farming'], fl['farmend'] = True, False
-                elif fl.get('farming') and (not f['running'] or f['age'] > FARM_STALE):
-                    fl['farming'] = False
-                    flag('farmend', True, '**%s**: %s. %s' % (n, 'the farm stopped' if not f['running'] else 'AutoAttack stopped reporting its farm',
-                                                             f['lines'][0] if f['lines'] else ''))
+            if statuses.get(n) and n in self.seen:   # online since the bot started
+                self.one(n, statuses[n], now, res)
         return res
+
+    def one(self, n, s, now, res):
+        new = n not in self.flags
+        fl = self.flags.setdefault(n, {})
+        zone = s.get('zone')
+
+        def say(kind, text, always=False):
+            if kind not in self.off and (always or now >= self.quiet.get(n, 0)):
+                res.append(text)
+
+        def flag(kind, cond, text):
+            if cond and not fl.get(kind):
+                say(kind, text)
+                fl['told_' + kind] = True
+            fl[kind] = bool(cond)
+        gone = now - self.seen[n] > OFFLINE_ALERT
+        # another character logged in since: a character change, not a crash
+        swapped = any(o != n and now - t <= FRESH and self.first.get(o, 0) > self.seen[n] for o, t in self.seen.items())
+        flag('gone', gone and not swapped, '💤 **%s** vanished from %s %d min ago! The game closed, crashed or logged out, kupo.' % (
+            n, zone, (now - self.seen[n]) // 60))
+        if age(s, now) > FRESH:
+            return
+        if fl.pop('told_gone', None):
+            say('back', '👋 **%s** is back, in %s. Welcome home, kupo!' % (n, zone), True)
+        flag('dead', s.get('status') == 'dead', '💀 **%s** has fallen in %s, kupo!' % (n, zone))
+        m = re.match(r'(\d+)/(\d+)$', str(s.get('inventory')))
+        flag('full', m and int(m.group(2)) > 0 and int(m.group(1)) >= int(m.group(2)), "🎒 **%s**'s bags are stuffed (%s), kupo!" % (n, s.get('inventory')))
+        if pace(s) and s.get('idle', 0) < 60:
+            fl['pace'] = pace(s)
+        tail = '\n' + fl['pace'] if fl.get('pace') else ''
+
+        # farms (AA's farm status)
+        f = farm_info(s, now)
+        live = bool(f and f['running'] and f['age'] < 90)
+        item = f.get('item') if f else None
+        name = '%s farm' % item if item else 'farm'
+        have = f.get('have') if f else None
+        if live:
+            if fl.get('farm') != f['farm']:
+                if not new:
+                    say('start', '🌾 **%s** set out on the %s in %s%s. Good hunting, kupo!' % (
+                        n, name, zone, ' (%d so far)' % have if have is not None else ''), True)
+                fl.update(farm=f['farm'], have=have, item_at=0)
+            elif have is not None and fl.get('have') is not None and have > fl['have'] and now - fl.get('item_at', 0) > self.ITEM_GAP:
+                say('item', '✨ **%s** got %s: %d now%s, kupo!' % (n, item, have, ' of %d' % f['want'] if f.get('want') else ''), True)
+                fl.update(have=have, item_at=now)
+            fl['farm_seen'] = now
+        elif fl.get('farm') and (not f or not f['running'] or f['age'] > FARM_STALE):
+            fl['farm'] = None
+            say('stop', ("🌾 **%s**'s %s has stopped%s, kupo!" if not (f and f['running']) else
+                         "🔇 **%s**'s %s%s has gone quiet: no word from AutoAttack for 3 min, kupo!") % (
+                n, name, ' (%d so far)' % have if have is not None else '') + tail)
+
+        # aa fight / pull / assist and the other farms (not the steps of a farm above)
+        a = s.get('aa') or {}
+        if live or now - fl.get('farm_seen', 0) < 120:
+            fl['aa'], fl['aa_last'] = None, a.get('since')   # AA's pulls for a farm step
+            return
+        key = (a.get('mode'), a.get('what')) if a.get('mode') else None
+        idle = s.get('idle', 0) > self.IDLE
+        if key and key != fl.get('aa') and not idle:
+            if not new and fl.get('aa_last') != a.get('since'):
+                what = a.get('what')
+                txt = '%s %s' % (doing(a), what) if a['mode'] == 'farm' else doing(a) + ((
+                    ' ' if str(what).startswith('with ') else ', hunting ') + what if what else '')
+                say('start', '⚔️ **%s** started %s in %s. Let the EP flow, kupo!' % (n, txt[:200], zone), True)
+            fl.update(aa=key, aa_last=a.get('since'))
+        elif fl.get('aa') and (idle or not key):
+            say('idle' if idle else 'stop', ('⏸️ **%s** has had nothing to fight for 5 min (%s), kupo!' if idle else "🛑 **%s**'s %s has stopped, kupo!") % (
+                n, doing({'mode': fl['aa'][0]})) + tail)
+            fl['aa'] = None
 
 
 # --- setup -------------------------------------------------------------------
 def setup(cfg):
     print('\nBridge bot setup (kept in data\\bot_config.json on this PC only)\n')
     known = sorted(Game(DATA).statuses())
-    t = input('Bot token (Discord Developer Portal > your app > Bot > Reset Token): ').strip()
-    if t:
-        cfg['token'] = t
+    print('Bot token: Discord Developer Portal > your app > Bot > Reset Token.')
+    print('It stays hidden: paste it (right-click), then press Enter.%s' % (' Enter alone keeps the one you have.' if cfg['token'] else ''))
+    while True:
+        t = getpass.getpass('Bot token: ').strip()
+        if re.fullmatch(r'[\w-]+\.[\w-]+\.[\w-]+', t):
+            cfg['token'] = t
+            print('Got it.')
+        elif t:
+            print("That doesn't look like a bot token (three parts with dots between). Try again.")
+            continue
+        break
     c = input('Channel for the cards, by name or link [%s]: ' % cfg['channel']).strip()
     if c:
         cfg['channel'] = c
@@ -252,11 +421,6 @@ def make_bot(cfg, game):
     styles = {'green': discord.ButtonStyle.success, 'red': discord.ButtonStyle.danger, 'blue': discord.ButtonStyle.primary}
     none = discord.AllowedMentions.none()
 
-    def bar(p):
-        p = max(0, min(100, int(p or 0)))
-        n = (p + 5) // 10
-        return '`%s%s` %d%%' % ('█' * n, '░' * (10 - n), p)
-
     def cut(s, n):
         return s if len(s) <= n else s[:n - 1] + '…'
 
@@ -265,31 +429,43 @@ def make_bot(cfg, game):
         on = bool(s) and age(s, now) <= FRESH
         dead = s.get('status') == 'dead'
         col = 0x747F8D if not on else 0xD83C3E if dead else 0x3BA55D
-        e = discord.Embed(title='%s  %s' % (name, s.get('job') or ''), colour=col)
+        e = discord.Embed(title=' · '.join(filter(None, (name, s.get('job')))), colour=col)
         e.set_footer(text=PC)
         if not s:
-            e.description = 'Not seen yet.'
+            e.description = 'Not seen yet, kupo.'
             return e
-        e.description = ('**%s** in %s' % (s.get('status'), s.get('zone')) if on else '**offline**, last in %s' % s.get('zone')) + \
-            '\nUpdated <t:%d:R>' % int(s.get('updated') or 0)
+        icon = {'engaged': '⚔️', 'dead': '💀', 'resting': '🏕️', 'mount': '🐤', 'chocobo': '🐤', 'event': '💬'}.get(s.get('status'), '🧍')
+        if on:
+            d = ['%s **%s** in %s' % (icon, first_up(str(s.get('status'))), s.get('zone'))]
+            v = '❤️ %s%%' % s.get('hpp')
+            if s.get('max_mp'):
+                v += '  💧 %s%%' % s.get('mpp')
+            d.append(v + '  ⚡ %s TP' % s.get('tp'))
+            t = s.get('target')
+            if t and t.get('name') != name:
+                d.append('🎯 %s, %s%%' % (t.get('name'), t.get('hpp')))
+        else:
+            d = ['💤 **Offline**, last in %s' % s.get('zone')]
+        if on and pace(s):
+            d.append(pace(s))
+        e.description = '\n'.join(d + ['Updated <t:%d:R>' % int(s.get('updated') or 0)])
         f = farm_info(s, now)
         if f and f['lines']:
-            head = 'Farm' if on and f['running'] and f['age'] < 90 else 'Last farm (not running)'
-            e.add_field(name=head, value=cut('\n'.join(f['lines']), 1000), inline=False)
+            live = on and f['running'] and f['age'] < 90
+            e.add_field(name=farm_title(f) + ('' if live else ' (not running)'), value=cut(farm_text(dict(f, running=live)), 1000), inline=False)
         if not on:
             return e
-        e.add_field(name='HP / MP', value='%s\n%s\nTP %s' % (bar(s.get('hpp')), bar(s.get('mpp')), s.get('tp')))
-        t = s.get('target')
-        if t:
-            e.add_field(name='Target', value='%s\n%s%% at %s y' % (t.get('name'), t.get('hpp'), t.get('distance')))
-        bag = 'Inventory %s\nPrism Powder %s\nSilent Oil %s' % (s.get('inventory'), s.get('prism_powder'), s.get('silent_oil'))
+        a = s.get('aa') or {}
+        if a.get('mode') and not (f and f['running'] and f['age'] < 90) and s.get('idle', 0) < 300:
+            e.add_field(name='⚔️ ' + first_up(doing(a)), value=cut('%sStarted <t:%d:R>' % (a['what'] + '\n' if a.get('what') else '', a.get('since') or 0), 1000), inline=False)
+        bag = '🎒 %s\nPrism Powder %s\nSilent Oil %s' % (s.get('inventory'), s.get('prism_powder'), s.get('silent_oil'))
         if cfg['show_gil']:
             bag += '\nGil {:,}'.format(int(s.get('gil') or 0))
         e.add_field(name='Bags', value=bag)
         if s.get('party'):
-            e.add_field(name='Party', value=cut('\n'.join('%s %s%%' % (p.get('name'), p.get('hpp')) for p in s['party']), 1000))
+            e.add_field(name='Party', value=cut('\n'.join('%s %s' % (p.get('name'), '💀' if p.get('hpp') == 0 else '%s%%' % p.get('hpp')) for p in s['party']), 1000))
         if s.get('buffs'):
-            e.add_field(name='Buffs', value=cut(', '.join(map(str, s['buffs'])), 1000), inline=False)
+            e.add_field(name='Buffs', value=cut(', '.join(map(str, s['buffs'])), 300), inline=False)
         return e
 
     def cid(name, act):
@@ -322,7 +498,7 @@ def make_bot(cfg, game):
                 self.state.update(load_json(STATE, {}))
             except ValueError:
                 pass
-            self.watch, self.owners, self.shown = Watcher(), set(), {}
+            self.watch, self.owners, self.shown = Watcher(cfg['alerts_off']), set(), {}
             self.chan, self.said, self.next_cards = None, None, 0
             self.mtime = os.path.getmtime(__file__)
             self.exit_code = 0
@@ -468,7 +644,9 @@ def make_bot(cfg, game):
                         await it.response.send_message('That button is from an older version.', ephemeral=True)
                         return
                     b = buttons[i]
-                    if b.get('edit'):
+                    if b.get('show') == 'farm':
+                        await self.farm_status(it, name)
+                    elif b.get('edit'):
                         await it.response.send_modal(CommandBox(self, name, b['edit']))
                     elif b.get('confirm') and not yes:
                         v = discord.ui.View(timeout=None)
@@ -478,6 +656,22 @@ def make_bot(cfg, game):
                         await self.run_commands(it, name, b['commands'])
             except discord.HTTPException as e:
                 log.warning('button: %s', e)
+
+        async def farm_status(self, it, name):
+            now = time.time()
+            s = game.statuses().get(name)
+            f = farm_info(s, now) if s else None
+            if not f or not f['lines']:
+                await it.response.send_message('No farm to report for %s, kupo.' % name, ephemeral=True)
+                return
+            live = age(s, now) <= FRESH and f['running'] and f['age'] < 90
+            e = discord.Embed(title=farm_title(f), colour=0x3BA55D if live else 0x747F8D, description=cut(farm_text(dict(f, running=live), True), 4000))
+            if live and pace(s):
+                e.description += '\n' + pace(s)
+            if not live:
+                e.description += '\n\nNot running. **Restart farm** gets it going again, kupo!'
+            e.set_footer(text='%s, as of %s' % (name, time.strftime('%H:%M:%S', time.localtime(f['at']))))
+            await it.response.send_message(embed=e, ephemeral=True)
 
         async def run_commands(self, it, name, commands):
             async def no(text):
@@ -517,11 +711,12 @@ def make_bot(cfg, game):
                             name, ', so I took it back' if back else ' or has not answered'))
                         return
                     continue
-                text = '\n'.join(lines).replace('`', "'")
+                text, more = answer(lines)
                 if text != shown:
                     shown, last = text, time.time()
-                    text = text if len(text) < 1800 else '…' + text[-1800:]
-                    await it.edit_original_response(content='**%s**\n```\n%s\n```' % (name, text))
+                    await it.edit_original_response(content='**%s**\n```\n%s\n```' % (name, text or 'Sent.'))
+                elif more:   # full: the rest is AA's running commentary
+                    return
                 elif time.time() - last > 22 + waits:
                     return
 
@@ -551,6 +746,7 @@ def main():
         print('The Bridge bot is already running on this PC.')
         sys.exit(EXIT_SETUP)
     import discord
+    discord.VoiceClient.warn_nacl = discord.VoiceClient.warn_dave = False   # no voice, no warnings
     cfg = load_config()
     bot = make_bot(cfg, Game(DATA))
     log.info('Bridge bot on %s: %s', PC, ', '.join(cfg['characters']) or 'no characters set')

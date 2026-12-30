@@ -25,10 +25,16 @@ update from github")
 v1.2.0 (Mark, 12-29: the Discord bot): bridge_bot.py + start_bot.bat ship with Bridge; a line
 with a ; in it is refused (Windower runs what follows it as a second command, which the allow
 list never saw).
+v1.3.0 (Mark, 12-29: "streamlined and snazzy", "alerts are great. Include maybe new farms that
+are started, and aa fight", "include EP/HR from PointWatch, include DPS from scoreboard"): the
+status file has rates (EP / CP / XP an hour, PointWatch's formula), dps (Scoreboard's damage
+rules, last 10 min of fighting), aa (what AA started) and idle (s since the last fight). Other
+addons can't be read from here, so Bridge measures these itself. The bot: short farm view,
+answers keep their start, moogle-style alerts, the token hidden in setup.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.2.0'
+_addon.version = '1.3.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -129,10 +135,152 @@ local function run(lines, path)
     end, 0)
 end
 
+-- ---------------------------------------------------------------------------
+-- v1.3.0: EP / CP / XP an hour as PointWatch works it out: what came in over the last 10
+-- minutes / the age of the oldest of it (0 until that is 29 s)
+-- ---------------------------------------------------------------------------
+local PTS = {ep = {}, cp = {}, xp = {}}
+local PT_MSG = {[809] = 'ep', [810] = 'ep', [718] = 'cp', [735] = 'cp', [8] = 'xp', [105] = 'xp'}
+local function u16(d, o) local a, b = d:byte(o + 1, o + 2); return a + b * 256 end
+local function u32(d, o) return u16(d, o) + u16(d, o + 2) * 65536 end
+windower.register_event('incoming chunk', function(id, data)
+    if (id ~= 0x02D and id ~= 0x029) or #data < 0x1A then return end
+    local k = PT_MSG[u16(data, 0x18) % 32768]
+    if not k then return end
+    local l = PTS[k]
+    l[#l + 1] = {os.clock(), u32(data, id == 0x02D and 0x10 or 0x0C)}
+end)
+local function rate(l)
+    local now, sum = os.clock(), 0
+    while l[1] and now - l[1][1] > 600 do table.remove(l, 1) end
+    if not l[1] or now - l[1][1] <= 29 then return 0 end
+    for _, e in ipairs(l) do sum = sum + e[2] end
+    return math.floor(sum / (now - l[1][1]) * 3600)
+end
+
+-- ---------------------------------------------------------------------------
+-- v1.3.0: party DPS by Scoreboard's rules (which action messages count, only while you are in
+-- combat, skillchains on their own), over the last 10 minutes instead of since its reset. A
+-- pet's damage goes to its owner.
+-- ---------------------------------------------------------------------------
+local function set(...) local t = {}; for _, v in ipairs({...}) do t[v] = true end; return t end
+local LOSES = set(1, 2, 67, 77, 110, 157, 163, 185, 196, 197, 223, 229, 252, 264, 265, 288, 289, 290, 291, 292, 293,
+    294, 295, 296, 297, 298, 299, 300, 301, 302, 317, 352, 353, 379, 419, 522, 576, 577, 648, 650, 732, 767, 768, 802)
+local GAINS = set(7, 24, 26, 102, 103, 238, 263, 306, 318, 357, 367, 373, 382, 384, 385, 386, 387, 388, 389, 390, 391,
+    392, 393, 394, 395, 396, 397, 398, 539, 587, 606, 651, 769, 770)
+local WS_DRAIN = set(161, 187, 227, 274, 281)   -- a weapon skill that drains counts as damage
+local SC = set(196, 223, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 385, 386, 387, 388,
+    389, 390, 391, 392, 393, 394, 395, 396, 397, 398, 732, 767, 768, 769, 770)
+local SPIKES = set(33, 44, 536)                 -- the attacker loses HP to the target's spikes
+local D = {ally = {}, b = {}, idle = os.time()}
+local function bucket()
+    local m = math.floor(os.clock() / 60)
+    local b = D.b[#D.b]
+    if not b or b.m ~= m then
+        b = {m = m, secs = 0, dmg = {}}
+        D.b[#D.b + 1] = b
+        while D.b[1].m <= m - 10 do table.remove(D.b, 1) end
+    end
+    return b
+end
+local function hit(name, n)
+    local b = bucket()
+    b.dmg[name] = (b.dmg[name] or 0) + n
+end
+local function dps_tick(dt)   -- every second: who is ours, and the fight clock
+    local p = windower.ffxi.get_player()
+    if not p then D.fight = false; return end
+    local ally = {}
+    for _, m in pairs(windower.ffxi.get_party() or {}) do
+        if type(m) == 'table' and m.mob and m.mob.id then
+            ally[m.mob.id] = m.name
+            local pet = (m.mob.pet_index or 0) > 0 and windower.ffxi.get_mob_by_index(m.mob.pet_index)
+            if pet then ally[pet.id] = m.name end
+        end
+    end
+    D.ally = ally
+    D.fight = p.in_combat and true or false
+    if D.fight then
+        D.idle = os.time()
+        local b = bucket()
+        b.secs = b.secs + dt
+    end
+end
+windower.register_event('action', function(act)
+    if not D.fight or not act or not act.targets then return end
+    local who = D.ally[act.actor_id]
+    for _, t in pairs(act.targets) do
+        local own = D.ally[t.id]
+        if (who and not own) or (own and not who) then
+            for _, a in pairs(t.actions or {}) do
+                if who then
+                    local n = a.param or 0
+                    if LOSES[a.message] or (act.category == 3 and WS_DRAIN[a.message]) then hit(who, n)
+                    elseif GAINS[a.message] then hit(who, -n) end
+                    if a.has_add_effect then
+                        local to = SC[a.add_effect_message] and 'Skillchains' or who
+                        if LOSES[a.add_effect_message] then hit(to, a.add_effect_param or 0)
+                        elseif GAINS[a.add_effect_message] then hit(to, -(a.add_effect_param or 0)) end
+                    end
+                elseif a.has_spike_effect and SPIKES[a.spike_effect_message] then
+                    hit(own, a.spike_effect_param or 0)
+                end
+            end
+        end
+    end
+end)
+local function dps_now(me)
+    local secs, sum, all = 0, {}, 0
+    bucket()
+    for _, b in ipairs(D.b) do
+        secs = secs + b.secs
+        for n, v in pairs(b.dmg) do sum[n] = (sum[n] or 0) + v; all = all + v end
+    end
+    if secs < 10 or all <= 0 then return nil end
+    local l = {}
+    for n, v in pairs(sum) do l[#l + 1] = {name = n, dps = math.floor(v / secs + 0.5), pct = math.floor(v * 100 / all + 0.5)} end
+    table.sort(l, function(x, y) return x.dps > y.dps end)
+    return {party = math.floor(all / secs + 0.5), me = math.floor((sum[me] or 0) / secs + 0.5), secs = math.floor(secs), who = l}
+end
+
+-- ---------------------------------------------------------------------------
+-- v1.3.0: what AA is doing, from what it says in chat (aa fight / pull / assist / farms)
+-- ---------------------------------------------------------------------------
+local AA_STOP = {'PARTY: STOP:', 'LOW HP STOP', 'main loop died 5 times', 'You were defeated',
+                 'FIGHT mode off', 'fight mode off', 'farm beads stopped'}
+local function aa_heard(s)
+    if not (s:find('[AA]', 1, true) or s:find('[AutoAttack]', 1, true)) then return end
+    for _, x in ipairs(AA_STOP) do if s:find(x, 1, true) then B.aa = nil; return end end
+    -- a zone change stops the loop; a farm that goes from zone to zone carries on
+    if s:find('stopping auto-attack', 1, true) and not (B.aa and B.aa.mode == 'farm') then B.aa = nil; return end
+    if s:match(' farm .- stopped %(') then B.aa = nil; return end
+    local function now_doing(mode, what)
+        if B.aa and B.aa.mode == mode and (B.aa.what or '') == (what or '') then return end
+        B.aa = {mode = mode, what = what, since = os.time()}
+    end
+    if s:find('PARTY: FIGHT: leader -- pulling', 1, true) then now_doing('fight', nil); return end
+    local l = s:match("PARTY: FIGHT: assisting (%a+)'s pulls")
+    if l then now_doing('fight', 'with ' .. l); return end
+    local f = s:match('%a+: farm (.-) %-%- walking it back and forth') or s:match('%a+: farm (.-) %(Voidwalker')
+    if s:find('farm beads -- Domain Invasion dragons', 1, true) then f = 'beads (Domain Invasion)' end
+    if f and not f:match('^pop:') then now_doing('farm', f); return end
+    local mode, rest = s:match('Auto%-attack loop starting: (%u+) mode(.*)%.%s*$')
+    if mode then
+        local what = rest:gsub('^:%s*', ''):gsub('^Hunting%s*', ''):gsub('%s+$', '')
+        if what == '' then what = nil end
+        if B.aa and (B.aa.mode == 'fight' or B.aa.mode == 'farm') and os.time() - B.aa.since < 15 then
+            B.aa.what = B.aa.what or what   -- the loop that aa fight / the farm started
+        elseif not (B.aa and B.aa.mode == 'farm') then
+            now_doing(mode:lower(), what)
+        end
+    end
+end
+
 -- what the addons say after a command
 windower.register_event('incoming text', function(text)
-    if os.clock() > B.echo then return end
     local s = tostring(text or ''):gsub('[%z\1-\31\127]', '')
+    aa_heard(s)
+    if os.clock() > B.echo then return end
     if s:find('[AA]', 1, true) or s:find('GardenHelper', 1, true) or s:find('MuleLogger', 1, true)
        or s:find('GearSwap', 1, true) or s:find('Bridge', 1, true) then out('  ' .. s) end
 end)
@@ -210,6 +358,10 @@ local function build_status()
         if type(m) == 'table' and m.name then party[#party + 1] = {name = m.name, hpp = m.hpp, mpp = m.mpp, tp = m.tp} end
     end
     S.party = party
+    S.rates = {ep = rate(PTS.ep), cp = rate(PTS.cp), xp = rate(PTS.xp)}   -- v1.3.0
+    S.dps = dps_now(p.name)
+    S.aa = B.aa
+    S.idle = os.time() - D.idle
     -- AA's farm status (written by AutoAttack v9.14+)
     local f = io.open(windower.windower_path .. 'addons/autoattack/data/remote/' .. p.name .. '_farm.txt', 'r')
     if f then
@@ -228,11 +380,21 @@ local function write_status()
     if f then f:write(json(S) .. '\n'); f:close() end
 end
 
+-- v1.3.0: another character's numbers are not this one's
+windower.register_event('logout', function()
+    PTS.ep, PTS.cp, PTS.xp, D.b, D.fight, B.aa = {}, {}, {}, {}, false, nil
+    D.idle = os.time()
+end)
+
 windower.register_event('load', function() mkdirs(); B.ready = os.clock() + 5 end)
 
 windower.register_event('prerender', function()
     local now = os.clock()
     if not B.ready or now < B.ready then return end
+    if now >= (B.t_dps or 0) then
+        dps_tick(math.min(now - (B.t_last or now), 5))
+        B.t_dps, B.t_last = now + 1, now
+    end
     if now >= B.t_st then B.t_st = now + 5; write_status() end
     if not B.busy and now >= B.t_in then
         B.t_in = now + 2

@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.2.0**
+Current version: **1.3.0**
 
 ## Install
 
@@ -46,6 +46,9 @@ The status file holds:
 - gil, and inventory used / max;
 - Prism Powder and Silent Oil counts;
 - buffs;
+- `rates`: EP, CP and XP an hour, worked out as PointWatch does (the last 10 minutes);
+- `dps`: party DPS, yours, and each member's, by Scoreboard's damage rules but over the last 10 minutes of fighting, so it differs from Scoreboard's number since its last reset;
+- `aa`: what AutoAttack started (aa fight, pull, assist, or a farm), and `idle`: seconds since you were last in combat;
 - party: name, HP%, MP% and TP;
 - `aa_farm`: AutoAttack's farm status. AutoAttack v9.14 and later write it to `autoattack/data/remote/<Character>_farm.txt`.
 
@@ -60,15 +63,27 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, farm progress, HP / MP, target, bags, party and buffs. Under each card are buttons: Restart farm, Farm status, Reload AA, Top off pots, Stop AA, GH full, ML smart, ML login, and Command… for anything else on the allow list. The answer from the game is shown only to the person who pressed.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, EP/hr, DPS, farm progress, HP / MP, target, bags, party and buffs. Under each card are buttons: Restart farm, Farm status, Reload AA, Top off pots, Stop AA, GH full, ML smart, ML login, and Command… for anything else on the allow list. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
-You also get a direct message when a character dies, goes offline for 3 minutes, has a full inventory, or its farm stops.
+**Farm status** shows the farm, how many you have, the loop's progress, the current step and the next three, the pop items still needed, and when the next loop starts. It reads AutoAttack's status file (at most about 30 s old) and sends nothing to the game. For AutoAttack's full text, use Command… with `aa farm status`.
+
+You also get a direct message from the bot when:
+
+| Kind | When |
+|---|---|
+| `start` | a farm, aa fight, pull or assist starts |
+| `item` | the farm gets another of its item (at most every 10 min) |
+| `stop` | a farm or AutoAttack stops, or goes quiet for 3 min |
+| `idle` | AutoAttack is on but there was no fight for 5 min |
+| `dead` | a character dies |
+| `full` | the inventory is full |
+| `gone`, `back` | a character is offline for 3 min, and when it returns |
 
 ### Set it up
 
 1. At <https://discord.com/developers/applications>, choose **New Application** and name it. On its **Bot** page choose **Reset Token** and copy the token. It needs no privileged intents.
 2. In your Discord server, create a text channel called `ffxi-bridge`.
-3. Run `start_bot.bat` in `addons/Bridge/`. It needs Python 3 (<https://www.python.org/downloads/>) and installs `discord.py` itself. Paste the token, then press Enter for the channel, and check the character names.
+3. Run `start_bot.bat` in `addons/Bridge/`. It needs Python 3 (<https://www.python.org/downloads/>) and installs `discord.py` itself. Paste the token (it stays hidden) and press Enter, press Enter again for the channel, and check the character names.
 4. The window shows a link. Open it and add the bot to your server. The cards appear within 15 seconds. If the channel is private, give the bot access to it.
 
 Keep the window open: the bot runs while it is open. To start it with Windows, put a shortcut to `start_bot.bat` in the folder that `shell:startup` opens.
@@ -95,6 +110,7 @@ In `data/bot_config.json` (restart the bot after a change):
 | `allowed_users` | User IDs that may press the buttons, besides the bot's owner. |
 | `owner_allowed` | `false`: the bot's owner can't press buttons and gets no alerts here. |
 | `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |
+| `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. |
 | `show_gil` | `true` shows gil on the cards. |
 | `card_seconds` | How often cards are refreshed (10 at least). |
 | `buttons` | Your own buttons, in the format of `BUTTONS` in `bridge_bot.py`. |
