@@ -11,7 +11,9 @@ with one bot (same token) or a bot each: a button is answered only by the PC tha
 """
 import asyncio
 import getpass
+import hashlib
 import importlib
+import importlib.util
 import io
 import json
 import logging
@@ -22,6 +24,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -772,8 +775,16 @@ def find_name(im):
             l, r_ = xs[len(xs) // 50], xs[-1 - len(xs) // 50]
             mid = (l + r_) / 2
             if abs(mid - sw / 2) < w * .035 and r_ - l > 2.5 * t and score > 0:
-                best = (score, x0 + mid, y0 + y + t)
-    return best and best[1:]
+                best = (score, x0 + mid, y0 + y + t, y + t, l, r_, t)
+    if not best:
+        return None
+    # down to where the letters really end
+    _, mid, bottom, y, l, r_, t = best
+    for k in range(y, min(sh, y + t)):
+        if sum(1 for v in d[k * sw + int(l):k * sw + int(r_) + 1] if v) < 3:
+            break
+        bottom += 1
+    return mid, bottom + 2   # and the black edge
 
 
 def aim(im, shots=None):
@@ -790,16 +801,162 @@ def aim(im, shots=None):
 
 
 def cutout(im, cx, top, side, size):
-    """A square of the picture: its middle, top edge and width."""
+    """A square of the picture: its middle, top edge and width. Keeps a cut-out background."""
     from PIL import Image
     side = max(24, min(side, im.width, im.height))
     x, y = max(0, min(cx - side / 2, im.width - side)), max(0, min(top, im.height - side))
-    return im.convert('RGB').resize((size, size), Image.Resampling.LANCZOS, box=(x, y, x + side, y + side))
+    clear = im.mode == 'RGBA'
+    im = im.convert('RGBa' if clear else 'RGB').resize((size, size), Image.Resampling.LANCZOS, box=(x, y, x + side, y + side))
+    return im.convert('RGBA') if clear else im
 
 
 def head_frame(at):
     cx, y, tall, _ = at
     return [cx, y - tall * .05, tall * .5]
+
+
+class Cutter:
+    """Cuts a person out of a picture: the U2-Net p model (Apache 2.0), run on this PC."""
+    URL = 'https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx'
+    SHA = '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8'
+    run = None
+
+    @classmethod
+    def there(cls):
+        return os.path.isfile(os.path.join(DATA, 'u2netp.onnx')) and importlib.util.find_spec('onnxruntime') is not None
+
+    @classmethod
+    def ready(cls):
+        """Installs what is missing, once. None, or why it can't."""
+        if cls.run:
+            return None
+        try:
+            if importlib.util.find_spec('onnxruntime') is None or importlib.util.find_spec('numpy') is None:
+                log.info('Installing the background remover (about 40 MB, once)...')
+                subprocess.run([sys.executable, '-m', 'pip', 'install', '--user', '-q', '--disable-pip-version-check', 'numpy', 'onnxruntime'], check=True)
+                importlib.invalidate_caches()
+            path = os.path.join(DATA, 'u2netp.onnx')
+            if not os.path.isfile(path):
+                with urllib.request.urlopen(cls.URL, timeout=60) as r:
+                    body = r.read()
+                if hashlib.sha256(body).hexdigest() != cls.SHA:
+                    return 'the downloaded model is not the right file'
+                with open(path + '.tmp', 'wb') as f:
+                    f.write(body)
+                os.replace(path + '.tmp', path)
+            import onnxruntime
+            o = onnxruntime.SessionOptions()
+            o.intra_op_num_threads = 2   # leave the game its processor
+            o.enable_cpu_mem_arena = False
+            cls.run = onnxruntime.InferenceSession(path, o, providers=['CPUExecutionProvider'])
+        except Exception as e:
+            log.warning('background remover: %s: %s', type(e).__name__, e)
+            return '%s: %s' % (type(e).__name__, str(e)[:200])
+
+    @classmethod
+    def mask(cls, im):
+        """How much each pixel belongs to the person, as a grey picture."""
+        import numpy as np
+        from PIL import Image
+        a = np.asarray(im.convert('RGB').resize((320, 320), Image.Resampling.LANCZOS), dtype=np.float32)
+        a = (a / max(float(a.max()), 1) - (.485, .456, .406)) / (.229, .224, .225)
+        r = cls.run.run(None, {cls.run.get_inputs()[0].name: a.transpose(2, 0, 1)[None].astype(np.float32)})[0][0, 0]
+        r = (r - r.min()) / max(float(r.max() - r.min()), 1e-6)
+        return Image.fromarray((r * 255).astype(np.uint8)).resize(im.size, Image.Resampling.LANCZOS)
+
+
+def person(im, at):
+    """(the picture with the background clear, the frame for head and shoulders), or None."""
+    import numpy as np
+    from PIL import Image
+    W, H = im.size
+    cx, y, tall, _ = at
+
+    def box(mid, top, side):
+        side = int(min(side, W, H))
+        l, t = int(max(0, min(mid - side / 2, W - side))), int(max(0, min(top, H - side)))
+        return l, t, l + side, t + side
+    # 1: the whole body, from just under the name tag
+    b1 = box(cx, y, tall * 1.6)
+    m1 = Cutter.mask(im.crop(b1))
+    z = 160
+    small = np.asarray(m1.resize((z, z))) > 128
+    # the blob nearest the middle: a Trust next to him is another one
+    seen, best = np.zeros((z, z), bool), None
+    mid = (cx - b1[0]) / (b1[2] - b1[0]) * z
+    for sy, sx in zip(*np.nonzero(small)):
+        if seen[sy, sx]:
+            continue
+        todo, blob = [(sy, sx)], []
+        seen[sy, sx] = True
+        while todo:
+            q = todo.pop()
+            blob.append(q)
+            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                ny, nx = q[0] + dy, q[1] + dx
+                if 0 <= ny < z and 0 <= nx < z and small[ny, nx] and not seen[ny, nx]:
+                    seen[ny, nx] = True
+                    todo.append((ny, nx))
+        c = np.array(blob)
+        score = len(c) * max(0, 1 - 2.5 * abs(np.median(c[:, 1]) - mid) / z)
+        if len(c) > z and (best is None or score > best[0]):
+            best = (score, c)
+    if best is None or best[0] <= 0:
+        return None
+    c, k = best[1], (b1[2] - b1[0]) / z
+    top, bottom = c[:, 0].min(), c[:, 0].max()
+    size = bottom - top + 1
+    if size < z * .2:
+        return None
+    # the neck: where he is narrowest below the widest part of the head
+    wide = np.array([np.count_nonzero(c[:, 0] == r) for r in range(top, bottom + 1)], float)
+    wide = np.convolve(np.pad(wide, 2, 'edge'), np.ones(5) / 5, 'valid')
+    i0, i1 = max(2, int(size * .05)), max(4, int(size * .22))
+    crown = i0 + int(np.argmax(wide[i0:i1]))
+    j1 = max(crown + 2, int(size * .42))
+    neck = crown + int(np.argmin(wide[crown:j1]))
+    side = max(size * .38, min(neck * 2.3, size * .7))
+    head = c[c[:, 0] < top + max(3, neck)]
+    f = [b1[0] + (head[:, 1].min() + head[:, 1].max() + 1) / 2 * k, b1[1] + top * k - side * k * .08, side * k]
+    # 2: again, closer, for a finer edge
+    alpha = Image.new('L', (W, H))
+    keep = np.zeros((z, z), np.uint8)
+    keep[c[:, 0], c[:, 1]] = 255
+    from PIL import ImageChops, ImageFilter
+    near = Image.fromarray(keep).filter(ImageFilter.MaxFilter(7)).resize(m1.size)
+    m1 = ImageChops.darker(m1, near)
+    alpha.paste(m1, b1[:2])
+    b2 = box(f[0], max(f[1], b1[1]), f[2] * 1.3)
+    m2 = ImageChops.darker(Cutter.mask(im.crop(b2)), near.crop((b2[0] - b1[0], b2[1] - b1[1], b2[2] - b1[0], b2[3] - b1[1])))
+    o1, o2 = np.asarray(alpha.crop(b2)) > 128, np.asarray(m2) > 128
+    if (o1 & o2).sum() > .75 * max(1, (o1 | o2).sum()):   # they agree
+        alpha.paste(m2, b2[:2])
+    alpha = alpha.point(lambda v: max(0, min(255, round((v - 50) * 1.6))))   # no orange rim
+    out = im.convert('RGB')
+    out.putalpha(alpha)
+    return out, [float(v) for v in f]
+
+
+def prepare(pics):
+    """For each picture: the plain one, the cut-out one (or None) and the head-and-shoulders frame."""
+    res = []
+    for im in pics:   # each is aimed by itself: the camera can drift while he turns
+        at, got = aim(im, pics), None
+        if Cutter.run:
+            try:
+                got = person(im, at)
+            except Exception:
+                log.exception('cut-out')
+        res.append({'im': im, 'cut': got and got[0], 'frame': got[1] if got else head_frame(at), 'sure': bool(got) or at[3]})
+    # the same size in all four: he doesn't grow while he turns
+    sides = sorted(r['frame'][2] for r in res if r['cut'])
+    if sides:
+        for r in res:
+            if r['cut']:
+                m = sides[len(sides) // 2]
+                r['frame'][1] += r['frame'][2] * .08 - m * .08
+                r['frame'][2] = m
+    return res
 
 
 def sheet(pics, s=360):
@@ -809,7 +966,8 @@ def sheet(pics, s=360):
     d = ImageDraw.Draw(im)
     for i, p in enumerate(pics):
         x, y = 8 + i % 2 * (s + 8), 8 + i // 2 * (s + 8)
-        im.paste(p, (x, y))
+        d.rectangle((x, y, x + s - 1, y + s - 1), fill='#393a41')
+        im.paste(p, (x, y), p if p.mode == 'RGBA' else None)
         d.rectangle((x, y, x + 46, y + 46), fill='#191919')
         d.text((x + 23, y + 23), str(i + 1), fill='#efefef', font=ImageFont.load_default(32), anchor='mm')
     return im
@@ -1415,8 +1573,8 @@ def make_bot(cfg, game):
                 why = None if pics else '%s; Windower: %s' % (why, more)
             if not pics:
                 return None, why
-            # each picture is aimed by itself: the camera can drift while he turns
-            return [(p, await asyncio.to_thread(aim, p, pics)) for p in pics], None
+            await asyncio.to_thread(Cutter.ready)
+            return await asyncio.to_thread(prepare, pics), None
 
         def keep_portrait(self, name, pic):
             s = game.statuses().get(name) or {}
@@ -1431,7 +1589,7 @@ def make_bot(cfg, game):
             for n in cfg['characters']:
                 s = st.get(n)
                 job = re.match(r'[A-Z]+', str((s or {}).get('job') or ''))
-                if n not in self.state.get('crop', {}) or not s or not job or age(s, now) > FRESH or s.get('activity') != 'standing' or s.get('idle', 0) < 60 or (s.get('aa') or {}).get('mode'):
+                if n not in self.state.get('frame', {}) or not s or not job or age(s, now) > FRESH or s.get('activity') != 'standing' or s.get('idle', 0) < 60 or (s.get('aa') or {}).get('mode'):
                     continue
                 f = farm_info(s, now)
                 if f and f['running'] and f['age'] < 90 or os.path.isfile(os.path.join(PORTRAITS, '%s_%s.png' % (n, job.group(0)))):
@@ -1446,12 +1604,13 @@ def make_bot(cfg, game):
                     try:
                         pics, why = await self.portraits(n)
                         if pics:   # framed the way you did the last one
-                            c = self.state['crop'][n]
-                            im, (cx, y, tall, sure) = pics[c['i']]
-                            if sure:
-                                self.keep_portrait(n, cutout(im, cx + c['dx'] * tall, y + c['dy'] * tall, c['side'] * tall, 256))
+                            c = self.state['frame'][n]
+                            r = pics[c['i']]
+                            x, y, z = r['frame']
+                            if r['sure'] and (r['cut'] or c['bg']):
+                                self.keep_portrait(n, cutout(r['im'] if c['bg'] else r['cut'], x + c['dx'] * z, y + c['dy'] * z, c['z'] * z, 256))
                             else:
-                                why = 'no name tag seen'
+                                why = 'not made out'
                         log.info('portrait of %s: %s', n, why or 'taken')
                     except Exception:
                         log.exception('portrait')
@@ -1468,16 +1627,18 @@ def make_bot(cfg, game):
                 await it.response.send_message(why, ephemeral=True)
                 return
             await it.response.defer(ephemeral=True, thinking=True)
+            if not Cutter.there():
+                await it.edit_original_response(content='The first time takes a few minutes: getting the background remover (about 40 MB). Stand still, kupo...')
             pics, why = await self.portraits(name)
             if not pics:
                 await it.edit_original_response(content='No portrait, kupo: %s.' % why)
                 return
-            self.picks[name] = {'pics': pics, 'i': None, 'f': None}
+            self.picks[name] = {'pics': pics, 'i': None, 'f': None, 'bg': False}
             v = discord.ui.View(timeout=None)
             for i in range(4):
                 v.add_item(discord.ui.Button(label=str(i + 1), style=discord.ButtonStyle.primary, custom_id=cid(name, 'p%d' % (i + 1))))
-            await it.edit_original_response(content='Which one shows the face, kupo? You can move and zoom it next.', attachments=[discord.File(png(sheet(
-                [cutout(im, cx, y - tall * .12, tall * 1.3, 360) for im, (cx, y, tall, _) in pics])), 'portraits.png')], view=v)
+            await it.edit_original_response(content='Which one, kupo? You can move and zoom it next.' + ('' if any(r['cut'] for r in pics) else '\n-# The background could not be taken out this time.'), attachments=[discord.File(png(sheet(
+                [cutout(r['cut'] or r['im'], *r['frame'], 360) for r in pics])), 'portraits.png')], view=v)
 
         async def frame_portrait(self, it, name, pick=None, do=None):
             """After the choice: move and zoom until it is right, then save."""
@@ -1487,19 +1648,19 @@ def make_bot(cfg, game):
                 return
             if do == 'n':
                 pick = ((k['i'] or 0) + 1) % 4
-            if pick is not None:
+            if do == 'b':
+                k['bg'] = not k['bg']
+            if pick is not None or k['i'] is None:
                 # another picture keeps the framing you had, as far from the head as before
-                at = k['pics'][pick][1]
-                if k['f'] and k['i'] is not None:
-                    o = k['pics'][k['i']][1]
-                    k['f'] = [at[0] + k['f'][0] - o[0], at[1] + k['f'][1] - o[1], k['f'][2]]
+                new = k['pics'][pick or 0]['frame']
+                if k['i'] is None:
+                    k['f'] = list(new)
                 else:
-                    k['f'] = head_frame(at)
-                k['i'] = pick
-            if k['i'] is None:
-                k['i'], k['f'] = 0, head_frame(k['pics'][0][1])
-            im, (cx, y, tall, sure) = k['pics'][k['i']]
-            f = k['f']
+                    o = k['pics'][k['i']]['frame']
+                    k['f'] = [new[0] + k['f'][0] - o[0], new[1] + k['f'][1] - o[1], k['f'][2]]
+                k['i'] = pick or 0
+            r, f = k['pics'][k['i']], k['f']
+            im = r['cut'] if r['cut'] and not k['bg'] else r['im']
             if do in ('u', 'd', 'l', 'r'):
                 f[0] += {'l': -.12, 'r': .12}.get(do, 0) * f[2]
                 f[1] += {'u': -.12, 'd': .12}.get(do, 0) * f[2]
@@ -1513,15 +1674,16 @@ def make_bot(cfg, game):
             pic = cutout(im, *f, 256)
             if do == 's':
                 self.keep_portrait(name, pic)
-                if sure:   # the automatic ones for other jobs copy this framing
-                    self.state.setdefault('crop', {})[name] = {'i': k['i'], 'dx': (f[0] - cx) / tall, 'dy': (f[1] - y) / tall, 'side': f[2] / tall}
+                if r['sure']:   # the automatic ones for other jobs copy this framing
+                    x, y, z = r['frame']
+                    self.state.setdefault('frame', {})[name] = {'i': k['i'], 'dx': (f[0] - x) / z, 'dy': (f[1] - y) / z, 'z': f[2] / z, 'bg': im is r['im']}
                     save_json(STATE, self.state)
                 self.picks.pop(name, None)
                 await it.response.edit_message(content='Saved. It will be on the card in a moment, kupo!', attachments=[], view=None)
                 return
             v = discord.ui.View(timeout=None)
             for row, group in enumerate(((('⬆️ Up', 'u'), ('⬇️ Down', 'd'), ('⬅️ Left', 'l'), ('➡️ Right', 'r')),
-                                         (('Closer', '+'), ('Wider', '-'), ('Next picture', 'n'), ('Save', 's')))):
+                                         (('Closer', '+'), ('Wider', '-'), ('Next picture', 'n'), ('Background', 'b'), ('Save', 's')))):
                 for label, a in group:
                     v.add_item(discord.ui.Button(label=label, custom_id=cid(name, 'k:' + a), row=row,
                                                  style=discord.ButtonStyle.success if a == 's' else discord.ButtonStyle.secondary))
