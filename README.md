@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.14.1**
+Current version: **1.15.0**
 
 ## Install
 
@@ -67,7 +67,7 @@ The status file holds:
 | `//bridge status` | Writes the status file now. |
 | `//bridge update` | Gets the newest version from this repo and checks each file: its size, that `.lua` files load, and the version. Only then are the files replaced. The old files go to `backups/v<old>/`, and Bridge reloads itself. |
 | `//bridge update check` | Only says whether a newer version is available. |
-| `//bridge update all` | Bridge, AutoAttack, FindAll and GardenHelper: loads the ones that are not loaded, updates the ones GitHub has a newer version of (each with its own update command, so files are checked, the old ones kept, and nothing goes back a version), and adds missing `lua load` lines to `scripts/init.txt` (the file before that is `init.txt.bak-addons`; a line you commented out is left alone). Not during a farm, or while GardenHelper or MuleLogger is working; in a fight it waits for the end of it. |
+| `//bridge update all` | Bridge, GearSwap, AutoAttack, FindAll and GardenHelper, and MuleLogger on a PC with Shadowhammer among the bot's `characters`: loads the ones that are not loaded, updates the ones GitHub has a newer version of (each with its own update command, so files are checked, the old ones kept, and nothing goes back a version), and adds missing `lua load` lines to `scripts/init.txt` (the file before that is `init.txt.bak-addons`; a line you commented out is left alone). Not during a farm, or while GardenHelper or MuleLogger is working; in a fight it waits for the end of it. |
 
 ## Discord bot
 
@@ -130,7 +130,7 @@ The bot photographs the game window itself. If Windows doesn't allow that, it as
 - A tell comes to you as a direct message with a **Reply** button. AutoAttack's own messages are left out.
 - In Command…, `alert <item>` tells you when that item drops into your treasure pool; `alert off <item>` stops it and `alert list` shows the list.
 
-The bottom of the card shows the PC and how Bridge, AutoAttack, FindAll and GardenHelper are doing there: **Not loaded**, **Outdated** (GitHub has a newer version than the one running) and **Updated**. Bridge asks the addons every 30 seconds, GitHub is looked up every 2 minutes. **Update Addons** loads and updates them all.
+The bottom of the card shows the PC and how GearSwap, Bridge, AutoAttack, FindAll and GardenHelper (and MuleLogger on Shadowhammer's PCs) are doing there: **Not loaded**, **Outdated** (GitHub has a newer version than the one running) and **Updated**. Bridge asks the addons every 30 seconds, GitHub is looked up every 2 minutes. **Update Addons** loads and updates them all.
 
 ### Who can do what
 

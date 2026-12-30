@@ -601,12 +601,17 @@ JOBS = dict(WAR='Warrior', MNK='Monk', WHM='White Mage', BLM='Black Mage', RDM='
             RUN='Rune Fencer')
 
 
-# the addons on the card: name, folder and file, repository and branch on GitHub (Bridge.lua: U.list)
-ADDONS = (('Bridge', 'Bridge', 'bridge', 'main'), ('AutoAttack', 'autoattack', 'autoattack', 'main'),
-          ('FindAll', 'findAll', 'findall', 'main'), ('GardenHelper', 'GardenHelper', 'gardenhelper', 'major'))
+# the addons on the card: name, folder and file, repository and branch on GitHub (Bridge.lua: U.all)
+ADDONS = (('GearSwap', 'GearSwap', 'gearswap', 'main'), ('Bridge', 'Bridge', 'bridge', 'main'), ('AutoAttack', 'autoattack', 'autoattack', 'main'),
+          ('FindAll', 'findAll', 'findall', 'main'), ('GardenHelper', 'GardenHelper', 'gardenhelper', 'major'), ('MuleLogger', 'MuleLogger', 'mulelogger', 'main'))
 ADDON_DIR = os.path.normpath(os.path.join(HERE, '..'))
 NEWEST = {'at': 0}   # the versions on GitHub, by name, and the commits they were read from
 INSTALLED = {}
+MULES = {'here': False}   # Shadowhammer's PC: MuleLogger belongs on it (make_bot)
+
+
+def tracked():
+    return [a for a in ADDONS if a[0] != 'MuleLogger' or MULES['here']]
 
 
 def look_newest():
@@ -617,7 +622,7 @@ def look_newest():
         r = urllib.request.Request(url, headers={'User-Agent': 'git/2.0 (Bridge bot)', 'Cache-Control': 'no-cache'})
         with urllib.request.urlopen(r, timeout=15) as f:
             return f.read(size).decode('utf-8', 'replace')
-    for name, _, repo, branch in ADDONS:
+    for name, _, repo, branch in tracked():
         repo = 'thrydwolfvalefor/' + repo
         try:
             m = re.search(r'([0-9a-f]{40}) refs/heads/%s\s' % branch, get('https://github.com/%s/info/refs?service=git-upload-pack' % repo, 1000000))
@@ -633,7 +638,7 @@ def look_newest():
 
 def installed(name, folder):
     """The version of an addon's file on this PC (read again when it changed). None = not there."""
-    p = os.path.join(ADDON_DIR, folder, folder + '.lua')
+    p = os.path.join(ADDON_DIR, folder, ('gearswap' if folder == 'GearSwap' else folder) + '.lua')
     try:
         st = os.stat(p)
         if INSTALLED.get(name, (None,))[0] != (st.st_mtime, st.st_size):
@@ -656,7 +661,7 @@ def foot(s, on=True):
     """The PC, then a line each for the addons that are not loaded, outdated and up to date."""
     run = (s or {}).get('addons') if on else None   # what runs in the game; None = not known (yet)
     off, old, ok, wait = [], [], [], []
-    for name, folder, _, _ in ADDONS:
+    for name, folder, _, _ in tracked():
         have, new = installed(name, folder), NEWEST.get(name)
         if name == 'Bridge' and on and s and s.get('version'):
             have = s['version']
@@ -1739,6 +1744,9 @@ def load_config():
 
 # --- Discord -----------------------------------------------------------------
 def make_bot(cfg, game):
+    # the same rule as Bridge.lua's U.which
+    MULES['here'] = (any(c.lower() == 'shadowhammer' for c in cfg['characters']) if cfg['characters'] else
+                     os.path.isfile(os.path.join(game.data, 'status', 'Shadowhammer.json')))
     import discord
 
     buttons = (cfg.get('buttons') or BUTTONS)[:24]
@@ -2015,7 +2023,7 @@ def make_bot(cfg, game):
                 if farm and self.state['farms'].get(n) != farm:
                     self.state['farms'][n] = farm
                     save_json(STATE, self.state)
-            here = {s.get('version') for s in st.values() if age(s, now) <= FRESH}, [installed(a, d) for a, d, _, _ in ADDONS]
+            here = {s.get('version') for s in st.values() if age(s, now) <= FRESH}, [installed(a, d) for a, d, _, _ in tracked()]
             if now - NEWEST['at'] > 120 or here != self.versions:   # at once when something was updated here
                 NEWEST['at'], self.versions = now, here
                 self.looking = asyncio.create_task(asyncio.to_thread(look_newest))

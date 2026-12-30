@@ -19,8 +19,8 @@ Claude on your PC). Mark, 12-29: "let's build bridge".
   //bridge update          the newest version from GitHub (github.com/thrydwolfvalefor/bridge),
                            checked file by file, then Bridge reloads itself
   //bridge update check    only says whether a newer version is there
-  //bridge update all      Bridge, AutoAttack, FindAll and GardenHelper: loads what is not loaded, gets
-                           what is newer on GitHub, adds what is missing to scripts/init.txt
+  //bridge update all      Bridge, GearSwap, AutoAttack, FindAll, GardenHelper (and MuleLogger on
+                           Shadowhammer's PCs): loads what is not loaded, gets what is newer on GitHub, adds what is missing to scripts/init.txt
   //bridge shutdown         finishes the fight, warps out, goes to the Mog Garden (AutoAttack does
                            both trips), then /shutdown; //bridge shutdown cancel stops that
 
@@ -99,10 +99,12 @@ v1.13.4 (Mark, 12-30: a portrait for each job): a missing one 20 s after a job c
 v1.14.0 (Mark, 12-30: "Not Loaded / Updated / Outdated", "Update Addons, and this button would also load
 them", init.txt): //bridge update all; which addons are loaded goes into the status file.
 v1.14.1 (Mark, 12-30: "updated 4 seconds ago" under the name): the bot only.
+v1.15.0 (Mark, 12-30: GearSwap for every character, MuleLogger on Shadowhammer's PCs): both are watched,
+loaded and updated like the others.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.14.1'
+_addon.version = '1.15.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -942,11 +944,29 @@ end
 -- (they check every file, keep the old ones and never go back a version), sees to
 -- scripts/init.txt, and Bridge itself comes last because it reloads.
 -- ---------------------------------------------------------------------------
-U.list = {
-    {name = 'AutoAttack', dir = 'autoattack', repo = 'autoattack', branch = 'main', cmd = 'aa update me'},   -- me: not the whole party
-    {name = 'FindAll', dir = 'findAll', repo = 'findall', branch = 'main', cmd = 'findall update'},
-    {name = 'GardenHelper', dir = 'GardenHelper', repo = 'gardenhelper', branch = 'major', cmd = 'gh update major'},
+U.all = {   -- from: the first version that can update itself
+    {name = 'GearSwap', dir = 'GearSwap', repo = 'gearswap', branch = 'main', cmd = 'gs update', from = '1.0.14'},
+    {name = 'AutoAttack', dir = 'autoattack', repo = 'autoattack', branch = 'main', cmd = 'aa update me', from = '4.62'},   -- me: not the whole party
+    {name = 'FindAll', dir = 'findAll', repo = 'findall', branch = 'main', cmd = 'findall update', from = '2.0.0'},
+    {name = 'GardenHelper', dir = 'GardenHelper', repo = 'gardenhelper', branch = 'major', cmd = 'gh update major', from = '2.32.0'},
+    {name = 'MuleLogger', dir = 'MuleLogger', repo = 'mulelogger', branch = 'main', cmd = 'ml update', from = '2.65.0', mules = true},
 }
+-- whose PC: Shadowhammer's when he is among the bot's characters here; without a bot, when he has been on here
+function U.which()
+    local f, own = io.open(DIR .. 'bot_config.json', 'r'), nil
+    if f then
+        local l = f:read('*a'):match('"characters"%s*:%s*%[([^%]]*)%]'); f:close()
+        if l and l:find('%a') then own = l:lower():find('"shadowhammer"', 1, true) ~= nil end
+    end
+    if own == nil then
+        f = io.open(DIR .. 'status/Shadowhammer.json', 'r')
+        own = f ~= nil
+        if f then f:close() end
+    end
+    U.list = {}
+    for _, a in ipairs(U.all) do if own or not a.mules then U.list[#U.list + 1] = a end end
+end
+U.list = {}
 U.seen, U.t, U.lines = {}, 0, {}
 -- "lua invoke <addon> dofile <file>" runs this inside the addon; one that is not loaded can't answer.
 -- Bridge asks itself as well: without its own answer the way doesn't work here, and nobody is called missing.
@@ -991,6 +1011,7 @@ function U.console()
 end
 function U.look()
     local t0 = os.clock()
+    U.which()
     if U.way ~= 'console' then
         U.ask()
         coroutine.sleep(4)
@@ -1006,7 +1027,7 @@ function U.tick(now)
     coroutine.schedule(function() U.look(); U.looking = nil end, 0)   -- never in a pcall: it sleeps
 end
 function U.disk(a)
-    local f = io.open(windower.windower_path .. 'addons/' .. a.dir .. '/' .. a.dir .. '.lua', 'rb')
+    local f = io.open(windower.windower_path .. 'addons/' .. a.dir .. '/' .. (a.name == 'GearSwap' and 'gearswap' or a.dir) .. '.lua', 'rb')
     if not f then return nil end
     local s = f:read('*a'); f:close()
     return ('\n' .. s):match('\n_addon%.version%s*=%s*[\'"]([%d%.]+)[\'"]')
@@ -1031,7 +1052,7 @@ function U.heard(s)
     end
     local l = s:lower()
     if U.now and not s:find('[Bridge]', 1, true) and l:find('update', 1, true) then
-        for _, x in ipairs({'nothing changed', 'could not', 'cancelled', 'failed', 'refused', 'is busy', 'already up to date'}) do
+        for _, x in ipairs({'nothing changed', 'could not', 'cancelled', 'failed', 'refused', 'is busy', 'run is going', 'already up to date'}) do
             if l:find(x, 1, true) then U.err = s:gsub('^%s+', ''); return end
         end
     end
@@ -1148,6 +1169,7 @@ function U.go()
                 local new = U.github(a.repo, a.branch)
                 if not new then note(a.name .. ' ' .. what .. '; GitHub could not be read')
                 elseif vcmp(have, new) >= 0 then note(a.name .. ' ' .. what .. (what == 'v' .. have and ' is up to date' or ''))
+                elseif vcmp(have, a.from) < 0 then note(a.name .. ' v' .. have .. ' is too old to update itself: put v' .. new .. ' in its folder by hand once')
                 else
                     U.step(a.name .. ' v' .. have .. ' -> v' .. new .. '...')
                     U.err = nil
