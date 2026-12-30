@@ -62,6 +62,7 @@ BUTTONS = [
     {'label': 'Screenshot', 'style': 'blue', 'show': 'screen'},
     {'label': 'New portrait', 'style': 'grey', 'show': 'portrait'},
     {'label': 'Update Bridge', 'style': 'grey', 'show': 'update'},
+    {'label': 'Drop Junk', 'style': 'red', 'show': 'junk'},
 ]
 DEFAULTS = {
     'token': '', 'channel': 'ffxi-bridge', 'characters': [],
@@ -116,7 +117,7 @@ class Game:
     """Bridge's files on this PC."""
 
     def __init__(self, data):
-        self.data, self.last, self.pos, self.items = data, {}, {}, None
+        self.data, self.last, self.pos, self.items, self.kinds = data, {}, {}, None, None
 
     def statuses(self):
         d = os.path.join(self.data, 'status')
@@ -194,6 +195,73 @@ class Game:
                 return {}
         return self.items
 
+    def item_kinds(self):
+        """Item id -> (category, Rare or Ex), from the same list, read once."""
+        if self.kinds is None:
+            try:
+                with open(os.path.join(self.data, '..', '..', '..', 'res', 'items.lua'), 'rb') as f:
+                    self.kinds = {int(m.group(1)): (m.group(2), int(m.group(3)) & 0xC000 != 0) for m in re.finditer(
+                        r'\{id=(\d+),[^\n]*?category="(\w+)"[^\n]*?flags=(\d+)', f.read().decode('utf-8', 'replace'))}
+            except OSError:
+                return {}
+        return self.kinds
+
+    def item_table(self, name):
+        """GardenHelper's item table for this character: id -> (action, drop when full).
+        None and why when it can't be used."""
+        gh = os.path.join(self.data, '..', '..', 'GardenHelper')
+
+        def read(fn):
+            with open(os.path.join(gh, fn), 'rb') as f:
+                return decode(f.read())
+        try:
+            if 'drop_when_full' not in read('inv.lua'):
+                return None, 'This needs GardenHelper v2.62 or newer on this PC'
+            try:
+                m = re.search(r"""^\s*item_table\s*=\s*['"]([\w .-]+\.lua)['"]""", read('characters.lua'), re.M)
+            except OSError:
+                m = None
+            text = read(m.group(1) if m else 'ItemTable.lua')
+        except OSError as e:
+            return None, "GardenHelper's item table could not be read (%s)" % os.path.basename(e.filename or 'file')
+        res, mine = {}, {}
+        for m in re.finditer(r'^\s*\[(?:(\d+)|"(\d+):(\w+)")\]\s*=\s*\{(.*)\}', text, re.M):
+            a = re.search(r'\baction\s*=\s*"(\w*)"', m.group(4))
+            v = a.group(1).lower() if a else None, re.search(r'\bdrop_when_full\s*=\s*"?true', m.group(4)) is not None
+            if m.group(1):
+                res[int(m.group(1))] = (v[0] or '', v[1])
+            elif m.group(3).lower() == name.lower() and v[0] is not None:
+                mine[int(m.group(2))] = v[0]
+        for i, a in mine.items():   # this character's own line wins
+            res[i] = (a, res.get(i, ('', False))[1])
+        return res, None
+
+    def junk(self, name, s, farms=''):
+        """[(id, name, count, in the pool, action)] of what could be junk, and None; or None and why.
+        Left out: Rare/Ex, gear (unless the table sells it), supplies, what a farm is after, and
+        everything the table keeps, mails, ignores or drops already."""
+        table, why = self.item_table(name)
+        if table is None:
+            return None, why
+        names, kinds = self.item_names(), self.item_kinds()
+        if not names or not kinds:
+            return None, "Windower's item list could not be read"
+
+        def ids(k):
+            return [tuple(map(int, x.split(':'))) for x in str(s.get(k) or '').split(',') if re.fullmatch(r'\d+:\d+', x)]
+        res, bag, pool = [], dict(ids('bag')), dict(ids('pool'))
+        farms = plain(farms)
+        for i in dict.fromkeys([*pool, *bag]):
+            action, full = table.get(i, ('', False))
+            kind, rare = kinds.get(i, ('', True))
+            if i not in names or i in SUPPLIES or rare or full or action not in ('', 'sell') or kind in ('Armor', 'Weapon') and action != 'sell':
+                continue
+            if any(len(plain(x)) > 3 and plain(x) in farms for x in names[i]):
+                continue
+            res.append((i, names[i][0], bag.get(i, 0), pool.get(i, 0), action))
+        # no rule yet first, then the ones it sells
+        return sorted(res, key=lambda x: (x[4] != '', x[1].lower())), None
+
     def augments(self, name):
         """Item id -> augments, from findAll's gear log (//find gear save); None when you have
         several of that item with different ones."""
@@ -248,6 +316,15 @@ class Game:
             return True
         except OSError:
             return False
+
+
+# Prism Powder, Silent Oil, Red Curry Bun (+1), Instant Reraise III, Instant Warp: never junk
+SUPPLIES = {4164, 4165, 5759, 5765, 6697, 4181}
+
+
+def plain(text):
+    """Letters and digits only, the way GardenHelper compares item names."""
+    return re.sub(r'[^a-z0-9]', '', str(text or '').lower())
 
 
 def age(s, now):
@@ -1583,7 +1660,7 @@ def make_bot(cfg, game):
             self.restart = self.updating = False
             self.up, self.picks, self.tries, self.camera = {}, {}, {}, asyncio.Lock()
             self.on, self.shoot, self.last_on, self.fails, self.no_window = {}, set(), None, {}, 0
-            self.since, self.extra = {}, None
+            self.since, self.extra, self.junks = {}, None, {}
             self.mtime = os.path.getmtime(__file__)
             self.exit_code = 0
 
@@ -1832,6 +1909,8 @@ def make_bot(cfg, game):
                     await self.frame_portrait(it, name, pick=int(act[1]) - 1)
                 elif act.startswith('k:'):
                     await self.frame_portrait(it, name, do=act[2:])
+                elif act.startswith('j:'):
+                    await self.junk_page(it, name, act[2:])
                 elif act == 'cmd':
                     await it.response.send_modal(CommandBox(self, to, card_of=name))
                 else:
@@ -1858,6 +1937,8 @@ def make_bot(cfg, game):
                         await self.screenshot(it, seen)
                     elif b.get('show') == 'portrait':
                         await self.new_portrait(it, name)
+                    elif b.get('show') == 'junk':
+                        await self.junk_page(it, seen)
                     elif b.get('show') == 'update':
                         await self.update_bridge(it, seen)
                     elif 'edit' in b:
@@ -2269,6 +2350,101 @@ def make_bot(cfg, game):
             e.add_field(name='Buffs', value=cut(', '.join(k if n == 1 else '%s x%d' % (k, n) for k, n in b.items()) or 'None.', 1000), inline=False)
             e.set_footer(text='as of ' + time.strftime('%H:%M:%S', time.localtime(s.get('updated') or 0)))
             await it.response.send_message(embed=e, ephemeral=True)
+
+        # --- Drop Junk ---
+        async def junk_page(self, it, name, do=None):
+            """What could be junk: pick any, then Always or When full. GardenHelper writes its table."""
+            key, k = (it.user.id, name), None
+            if do is None:
+                why = self.offline(name)
+                if not why:
+                    s = game.statuses()[name]
+                    farm = ' '.join([str(self.state['farms'].get(name)), str((s.get('aa') or {}).get('what')), ' '.join(s.get('aa_farm') or [])[:2000]])
+                    if 'bag' not in s:
+                        why = 'Bridge in the game is older than the bot. Press **Update Bridge** first, kupo.'
+                    else:
+                        items, why = await asyncio.to_thread(game.junk, name, s, farm)
+                if why:
+                    await it.response.send_message(why, ephemeral=True)
+                    return
+                k = self.junks[key] = {'items': items, 'picked': set(), 'done': [], 'note': ''}
+                await it.response.send_message(**self.junk_view(name, k), ephemeral=True)
+                return
+            k = self.junks.get(key)
+            if not k:
+                await it.response.send_message('That list is gone. Press Drop Junk again.', ephemeral=True)
+                return
+            if do.startswith('s'):   # one of the lists: what is picked in it now
+                part = {x[0] for x in k['items'][int(do[1:]) * 25:int(do[1:]) * 25 + 25]}
+                k['picked'] = (k['picked'] - part) | {int(v) for v in (it.data or {}).get('values') or [] if v.isdigit() and int(v) in part}
+                await it.response.edit_message(**self.junk_view(name, k))
+                return
+            undo = do == 'undo'
+            want = [x for x in (k['done'] if undo else k['items']) if undo or x[0] in k['picked']]
+            why = self.offline(name) or (None if want else 'Pick something in the list first, kupo.')
+            if why:
+                await it.response.send_message(why, ephemeral=True)
+                return
+            await it.response.edit_message(content='Telling GardenHelper, kupo...', view=None)
+            verb = 'remove' if undo else 'add' if do == 'always' else 'full'
+            log.info('%s (%s) -> %s: gh drop %s %s', it.user, it.user.id, name, verb, ', '.join(x[1] for x in want))
+            pos = game.out_size(name)
+            cmds = ['gh drop %s %s' % (verb, re.sub(r'[^A-Za-z0-9]+', ' ', x[1]).strip()) for x in want]
+            game.send(name, cmds)
+
+            def ok(t, i):   # as the table itself says now
+                a, full = t.get(i, ('', False))
+                return a != 'drop' and not full if undo else a == 'drop' if do == 'always' else full
+            end, left = time.time() + 15 + 2 * len(want), want
+            while left and time.time() < end:
+                await asyncio.sleep(1)
+                t, _ = await asyncio.to_thread(game.item_table, name)
+                left = [x for x in want if not ok(t or {}, x[0])]
+            if len(left) == len(want):
+                game.withdraw(name, cmds)
+            did = [x for x in want if x not in left]
+            names = ', '.join(x[1] for x in did)
+            note = ''
+            if did:
+                note = ('↩️ Changed back: %s' if undo else '🗑️ Always dropped from now on: %s' if do == 'always' else '🎒 Dropped when the bag is nearly full: %s') % names
+            if left:
+                said = [re.sub(r'^[\d: -]*', '', l) for l in game.out_since(name, pos) if 'NOT added' in l or 'Drop list' in l or 'REFUSED' in l]
+                note += ('\n' if note else '') + '⚠️ Not changed: %s. %s' % (', '.join(x[1] for x in left), ' '.join(said)[:600].replace('`', "'") or 'No answer from GardenHelper. Is it loaded?')
+            gone = {x[0] for x in did}
+            if undo:
+                k['items'], k['done'] = k['items'] + did, [x for x in k['done'] if x[0] not in gone]
+            else:
+                k['items'], k['done'] = [x for x in k['items'] if x[0] not in gone], did or k['done']
+            k['picked'], k['note'] = set(), note
+            await it.edit_original_response(**self.junk_view(name, k))
+
+        def junk_view(self, name, k):
+            items, v = k['items'][:75], discord.ui.View(timeout=None)
+            text = ['**Drop Junk: %s**' % name]
+            if k['note']:
+                text.append(cut(k['note'], 1500))
+            if items:
+                text.append('Pick what is junk, then press a button. It counts for all your characters.')
+                text.append('**Always**: dropped now and every time. **When full**: only while farming, with 75 or more of 80 in the bag.')
+                if k['picked']:
+                    text.append('Picked: ' + cut(', '.join(x[1] for x in items if x[0] in k['picked']), 900))
+            else:
+                text.append('Nothing%s here looks like junk, kupo!' % (' else' if k['note'] else ''))
+            for n in range(0, len(items), 25):
+                part = items[n:n + 25]
+                sel = discord.ui.Select(custom_id=cid(name, 'j:s%d' % (n // 25)), row=n // 25, min_values=0, max_values=len(part),
+                                        placeholder='%d item%s: tap to pick' % (len(part), '' if len(part) == 1 else 's') + (' (%s to %s)' % (part[0][1], part[-1][1]) if len(items) > 25 else ''))
+                for i, label, bag, pool, action in part:
+                    where = ' + '.join(x for x in ('%d in the bag' % bag if bag else '', '%d in the treasure pool' % pool if pool else '') if x)
+                    sel.add_option(label=cut(label, 100), value=str(i), default=i in k['picked'],
+                                   description='%s, %s' % (where, 'sold in the garden now' if action == 'sell' else 'no rule yet'))
+                v.add_item(sel)
+            if items:
+                v.add_item(discord.ui.Button(label='Always', style=discord.ButtonStyle.danger, custom_id=cid(name, 'j:always'), row=3, disabled=not k['picked']))
+                v.add_item(discord.ui.Button(label='When full', style=discord.ButtonStyle.primary, custom_id=cid(name, 'j:full'), row=3, disabled=not k['picked']))
+            if k['done']:
+                v.add_item(discord.ui.Button(label='Undo', style=discord.ButtonStyle.secondary, custom_id=cid(name, 'j:undo'), row=3))
+            return {'content': cut('\n'.join(text), 1990), 'view': v}
 
         async def farm_di(self, it, name, i, yes):
             now, cmd = time.time(), 'aa farm beads'

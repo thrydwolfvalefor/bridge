@@ -74,10 +74,12 @@ the bot only.
 v1.9.3 (Mark, 12-30: you in the party list, a Home button instead of Farm status, BAGS and PARTY over
 their columns): the bot only.
 v1.9.4 (Mark, 12-30: red curry, Reraise III and Instant Warp on the card): counted in the status file.
+v1.10.0 (Mark, 12-30: a Drop Junk button): bag = what is in the main inventory (not worn, not in a
+bazaar) and pool = the treasure pool, as "id:count,..." in the status file.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.9.4'
+_addon.version = '1.10.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -689,6 +691,22 @@ local function count_item(items, id)
     return n
 end
 
+-- v1.10.0: "4298:3,5759:12": the main inventory without what is worn or in a bazaar; the pool
+local function id_list(t, pool)
+    local n, order = {}, {}
+    if type(t) ~= 'table' then return '' end
+    local function put(id, c)
+        if not id or id == 0 or id == 65535 then return end
+        if not n[id] then n[id] = 0; order[#order + 1] = id end
+        n[id] = n[id] + (c or 1)
+    end
+    if pool then for _, it in pairs(t) do if type(it) == 'table' then put(it.item_id, it.count) end end
+    else for i = 1, (t.max or 80) do local it = t[i]; if type(it) == 'table' and (it.status or 0) == 0 then put(it.id, it.count) end end end
+    local s = {}
+    for _, id in ipairs(order) do s[#s + 1] = id .. ':' .. n[id] end
+    return table.concat(s, ',')
+end
+
 local function build_status()
     local p = windower.ffxi.get_player()
     if not p then return nil end
@@ -717,6 +735,7 @@ local function build_status()
         red_curry = count_item(items, 5759) + count_item(items, 5765),   -- v1.9.4: the bun and its +1
         reraise3 = count_item(items, 6697), instant_warp = count_item(items, 4181),
     }
+    S.bag, S.pool = id_list(items.inventory), id_list(items.treasure, true)
     local buffs = {}
     for _, b in ipairs(p.buffs or {}) do local r = res.buffs[b]; if r and b ~= 255 then buffs[#buffs + 1] = r.en end end
     S.buffs = buffs
