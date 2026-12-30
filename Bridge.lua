@@ -84,10 +84,11 @@ v1.11.3 (Mark, 12-30: no ML buttons for Myth, Vayne and Scrache): the bot only.
 v1.12.0 (Mark, 12-30: Inventory instead of Drop Junk, an Update AA button): aa update's answers are
 listened to for 90 s.
 v1.12.1 (Mark, 12-30: which bag for Save, and PullFromBags): the bot only.
+v1.12.2 (Mark, 12-30: Bridge on a friend's PC): the bot's setup asks who plays there.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.12.1'
+_addon.version = '1.12.2'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

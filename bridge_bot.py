@@ -1648,6 +1648,21 @@ def setup(cfg):
     cur = cfg['characters'] or known
     c = input('Your characters on this PC, with commas, the main one first [%s]: ' % ', '.join(cur)).strip()
     cfg['characters'] = [x.strip().capitalize() for x in c.split(',') if x.strip()] if c else cur
+    print("\nWho plays on this PC? He gets the alerts and may press the buttons. It takes his Discord user ID:\n"
+          'Discord > Settings > Advanced > Developer Mode on, then right-click his name > Copy User ID.')
+    was = [str(x) for x in cfg['alert_users']]
+    while True:
+        c = input("His ID (Enter: %s; 0 = the bot's owner): " % (', '.join(was) or "the bot's owner")).strip()
+        if not c:
+            break
+        ids = [int(x) for x in re.findall(r'\d{15,21}', c)]
+        if not ids and c != '0':
+            print("That doesn't look like a user ID (17 to 19 digits). Try again.")
+            continue
+        # the one before loses his buttons with the alerts
+        cfg['allowed_users'] = ids + [x for x in cfg['allowed_users'] if int(x) not in ids and str(x) not in was]
+        cfg['alert_users'] = ids
+        break
     save_json(CONFIG, cfg)
     print('\nSaved. "start_bot.bat setup" asks again.\n')
 

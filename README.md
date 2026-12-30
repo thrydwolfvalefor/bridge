@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.12.1**
+Current version: **1.12.2**
 
 ## Install
 
@@ -107,6 +107,8 @@ You also get a direct message from the bot when:
 4. The window shows a link. Open it and add the bot to your server. The cards appear within 15 seconds. If the channel is private, give the bot access to it.
 
 **A second PC of yours:** install Bridge there, copy `data/bot_config.json` from the first PC into its `addons/Bridge/data/` (it holds the token, so keep it off Discord and GitHub), and run `start_bot.bat`. Both PCs use the same bot and the same channel, with one card each. The PC's name is at the bottom of its card, and a card's buttons only reach its own PC. You can rename the channel at any time.
+
+**A friend's PC with your bot:** he installs Bridge and Python, runs `start_bot.bat`, and enters your bot's token, his own channel, his character and his Discord user ID. The alerts from that PC then go to him, and he and you can press its buttons. Whoever has the token controls the bot, so give it only to people you trust, and never in a channel.
 
 Keep the window open: the bot runs while it is open. To start it with Windows, put a shortcut to `start_bot.bat` in the folder that `shell:startup` opens.
 
