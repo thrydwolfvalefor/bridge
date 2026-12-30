@@ -32,10 +32,13 @@ rules, last 10 min of fighting), aa (what AA started) and idle (s since the last
 addons can't be read from here, so Bridge measures these itself. The bot: short farm view,
 answers keep their start, moogle-style alerts, the token hidden in setup.
 v1.3.1 (Mark, 12-29: "abyssea time remaining, add that also"): visitant_end in the status file.
+v1.4.0 (Mark, 12-30: "Walking / Fighting / Resting / etc.", a Farm DI button): activity in the
+status file (walking is worked out from your position), and for aa farm beads the beads, the
+dragons, beads an hour and AA's last word on it.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.3.1'
+_addon.version = '1.4.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -200,6 +203,11 @@ local function dps_tick(dt)   -- every second: who is ours, and the fight clock
         end
     end
     D.ally = ally
+    local me = windower.ffxi.get_mob_by_target('me')   -- v1.4.0: walking?
+    if me and me.x then
+        if D.x and (me.x - D.x) ^ 2 + (me.y - D.y) ^ 2 > 0.25 then D.walk = os.clock() end
+        D.x, D.y = me.x, me.y
+    end
     D.fight = p.in_combat and true or false
     if D.fight then
         D.idle = os.time()
@@ -230,6 +238,10 @@ windower.register_event('action', function(act)
         end
     end
 end)
+local DOING = {[1] = 'fighting', [2] = 'dead', [3] = 'dead', [4] = 'talking', [5] = 'riding', [33] = 'resting', [85] = 'riding'}
+local function activity(st)
+    return DOING[st] or (os.clock() - (D.walk or -99) < 3 and 'walking') or 'standing'
+end
 local function dps_now(me)
     local secs, sum, all = 0, {}, 0
     bucket()
@@ -252,6 +264,17 @@ local AA_STOP = {'PARTY: STOP:', 'LOW HP STOP', 'main loop died 5 times', 'You w
 local function aa_heard(s)
     if not (s:find('[AA]', 1, true) or s:find('[AutoAttack]', 1, true)) then return end
     for _, x in ipairs(AA_STOP) do if s:find(x, 1, true) then B.aa = nil; return end end
+    -- v1.4.0: aa farm beads: "+603 escha beads -- 1206 from 2 dragons (1800/h)." and what it is up to
+    local n, d, h = s:match('escha beads %-%- (%d+) from (%d+) dragons? %((%d+)/h%)')
+    if n then
+        if not (B.aa and B.aa.mode == 'farm') then B.aa = {mode = 'farm', what = 'beads', since = os.time()} end
+        B.aa.beads, B.aa.dragons, B.aa.per_hour = tonumber(n), tonumber(d), tonumber(h)
+        return
+    end
+    if B.aa and B.aa.mode == 'farm' and B.aa.what == 'beads' then
+        local note = s:match('%[AA%]%s*%a+: (.+)$')
+        if note and not note:match('^lean:') and not note:match('^farm ') then B.aa.note = note:sub(1, 160) end
+    end
     -- a zone change stops the loop; a farm that goes from zone to zone carries on
     if s:find('stopping auto-attack', 1, true) and not (B.aa and B.aa.mode == 'farm') then B.aa = nil; return end
     if s:match(' farm .- stopped %(') then B.aa = nil; return end
@@ -263,7 +286,7 @@ local function aa_heard(s)
     local l = s:match("PARTY: FIGHT: assisting (%a+)'s pulls")
     if l then now_doing('fight', 'with ' .. l); return end
     local f = s:match('%a+: farm (.-) %-%- walking it back and forth') or s:match('%a+: farm (.-) %(Voidwalker')
-    if s:find('farm beads -- Domain Invasion dragons', 1, true) then f = 'beads (Domain Invasion)' end
+    if s:find('farm beads -- Domain Invasion dragons', 1, true) then f = 'beads' end
     if f and not f:match('^pop:') then now_doing('farm', f); return end
     local mode, rest = s:match('Auto%-attack loop starting: (%u+) mode(.*)%.%s*$')
     if mode then
@@ -384,6 +407,7 @@ local function build_status()
         hp = p.vitals and p.vitals.hp, max_hp = p.vitals and p.vitals.max_hp, hpp = p.vitals and p.vitals.hpp,
         mp = p.vitals and p.vitals.mp, max_mp = p.vitals and p.vitals.max_mp, mpp = p.vitals and p.vitals.mpp,
         tp = p.vitals and p.vitals.tp,
+        activity = activity(p.status),   -- v1.4.0
         status = STATUS_TXT[p.status] or tostring(p.status),
         zone = z and z.en or tostring(info.zone), zone_id = info.zone,
         pos = me and me.x and {x = math.floor(me.x * 10 + 0.5) / 10, y = math.floor(me.y * 10 + 0.5) / 10, z = math.floor((me.z or 0) * 10 + 0.5) / 10} or nil,

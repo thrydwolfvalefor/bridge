@@ -19,6 +19,7 @@ import re
 import socket
 import sys
 import time
+from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, 'data')
@@ -32,15 +33,16 @@ FARM_STALE = 180    # s without a farm line before "AA stopped reporting"
 QUIET = 300         # s without alerts for a character after a command from Discord
 EXIT_SETUP, EXIT_RESTART = 3, 75
 
+# "farm": "di" starts the Domain Invasion farm (asks first when another farm is running).
 # {farm} = the last farm AA reported (or the last "aa farm ..." sent from Discord).
 # "show": "farm" answers from AA's farm status without sending anything to the game.
 # "confirm": asks first. "edit": opens the command box with the text filled in.
 # Your own list: "buttons" in bot_config.json (it replaces this one; 24 at most).
 BUTTONS = [
-    {'label': 'Restart farm', 'style': 'green', 'commands': ['lua r autoattack', 'wait 8', 'aa farm {farm}']},
+    {'label': 'Farm DI', 'style': 'green', 'farm': 'di'},
     {'label': 'Farm status', 'style': 'blue', 'show': 'farm'},
+    {'label': 'Restart farm', 'style': 'green', 'commands': ['lua r autoattack', 'wait 8', 'aa farm {farm}']},
     {'label': 'Reload AA', 'style': 'grey', 'commands': ['lua r autoattack']},
-    {'label': 'Top off pots', 'style': 'grey', 'commands': ['aa buy pots 72']},
     {'label': 'Stop AA', 'style': 'red', 'commands': ['aa stop']},
     {'label': 'GH full', 'style': 'grey', 'commands': ['gh full']},
     {'label': 'ML smart', 'style': 'grey', 'commands': ['ml smart'], 'confirm': True},
@@ -123,6 +125,27 @@ class Game:
         os.makedirs(os.path.join(self.data, 'inbox'), exist_ok=True)
         with open(self._p('inbox', name), 'a', newline='\n', encoding='utf-8') as f:
             f.write('\n'.join(commands) + '\n')
+
+    def di_word(self):
+        """What starts the DI farm: your own route called beads1 when AA has one, else AA's di."""
+        aa = os.path.join(self.data, '..', '..', 'autoattack')
+        for p in (os.path.join(aa, 'data', 'nav_routes.lua'), os.path.join(aa, 'aa_routes.lua')):
+            try:
+                with open(p, 'rb') as f:
+                    if re.search(rb'''(?m)^\s*(\[["']beads1["']\]|beads1)\s*=''', f.read()):
+                        return 'beads1'
+            except OSError:
+                pass
+        return 'di'
+
+    def typed(self, text):
+        """A typed command: no //, 'farm ...' works without aa, farm di / beads1 always work."""
+        c = re.sub(r'^/+', '', text.strip())
+        if re.match(r'farm\b', c, re.I):
+            c = 'aa ' + c
+        if re.fullmatch(r'aa farm (di|beads ?1)', c, re.I):
+            c = 'aa farm ' + self.di_word()
+        return c
 
     def withdraw(self, name, commands):
         """Takes commands back that Bridge never read, so they can't run hours later."""
@@ -236,11 +259,51 @@ def farm_text(f, full=False):
     return '\n'.join(out)
 
 
+def place(s):
+    return str(s.get('zone')).replace(' - ', ' ')
+
+
+def many(item):
+    return item if re.search(r'(s|x|ch|sh)$', item) else item + 's'
+
+
+DI = ('di', 'bead', 'beads', 'beads1')
+
+
+def farming(a):
+    """The name of an aa farm that isn't a pop-item farm."""
+    w = str(a.get('what') or '')
+    return 'Domain Invasion' if w.lower() in DI else w
+
+
 def farm_title(f):
     if not f.get('item'):
-        return '🌾 Farm'
-    have = ' · %d%s' % (f['have'], ' of %d' % f['want'] if f.get('want') else '') if 'have' in f else ''
-    return '🌾 ' + f['item'] + have
+        return 'Farming'
+    have = ' (currently %d%s)' % (f['have'], ' of %d' % f['want'] if f.get('want') else '') if 'have' in f else ''
+    return 'Farming %s%s' % (many(f['item']), have)
+
+
+def status_block(s, f, on, now, full=False):
+    """(title, text) of what the character is up to: 'Status: Farming Glavoid Shells (currently 16)'."""
+    a = s.get('aa') or {}
+    if on and f and f['running'] and f['age'] < 90:
+        return '🌾 Status: ' + farm_title(f), farm_text(f, full)
+    since = 'Started <t:%d:R>' % (a.get('since') or 0)
+    if on and a.get('mode') == 'farm':
+        t, out = '🌾 Status: Farming ' + farming(a), []
+        if a.get('beads') is not None:
+            t += ' ({:,} beads)'.format(a['beads'])
+            out.append('🐉 **%d** dragon%s · **%s** beads/hr' % (a.get('dragons', 0), '' if a.get('dragons') == 1 else 's', short(a.get('per_hour'))))
+        if a.get('note'):
+            out.append('💬 ' + first_up(a['note']))
+        return t, '\n'.join(out + [since])
+    if on and a.get('mode') and s.get('idle', 0) < 300:
+        w = a.get('what')
+        return '⚔️ Status: ' + doing(a).replace('aa ', 'AA ') + (' ' + w if w and w.startswith('with ') else ''), (
+            'Hunting %s\n' % w if w and not w.startswith('with ') else '') + since
+    if f and f['lines']:
+        return '⏹️ Status: Not farming', 'Last: %s\n%s' % (farm_title(f).replace('Farming ', '').replace('(currently', '(had'), farm_text(dict(f, running=False), full))
+    return '⏹️ Status: Not farming', 'Nothing is running.'
 
 
 def answer(lines, n=12, size=1700):
@@ -315,7 +378,7 @@ class Watcher:
     def one(self, n, s, now, res):
         new = n not in self.flags
         fl = self.flags.setdefault(n, {})
-        zone = s.get('zone')
+        zone = place(s)
 
         def say(kind, text, always=False):
             if kind not in self.off and (always or now >= self.quiet.get(n, 0)):
@@ -372,18 +435,22 @@ class Watcher:
             fl['aa'], fl['aa_last'] = None, a.get('since')   # AA's pulls for a farm step
             return
         key = (a.get('mode'), a.get('what')) if a.get('mode') else None
-        idle = s.get('idle', 0) > self.IDLE
+        idle = s.get('idle', 0) > self.IDLE and a.get('mode') != 'farm'   # a farm may wait for its pop
         if key and key != fl.get('aa') and not idle:
             if not new and fl.get('aa_last') != a.get('since'):
                 what = a.get('what')
-                txt = '%s %s' % (doing(a), what) if a['mode'] == 'farm' else doing(a) + ((
+                txt = 'farming ' + farming(a) if a['mode'] == 'farm' else doing(a) + ((
                     ' ' if str(what).startswith('with ') else ', hunting ') + what if what else '')
-                say('start', '⚔️ **%s** started %s in %s. Let the EP flow, kupo!' % (n, txt[:200], zone), True)
-            fl.update(aa=key, aa_last=a.get('since'))
+                say('start', ('🐉 **%s** started %s, in %s now. Good hunting, kupo!' if a['mode'] == 'farm' else
+                              '⚔️ **%s** started %s in %s. Let the EP flow, kupo!') % (n, txt[:200], zone), True)
+            fl.update(aa=key, aa_last=a.get('since'), beads=a.get('beads') or 0)
         elif fl.get('aa') and (idle or not key):
             say('idle' if idle else 'stop', ('⏸️ **%s** has had nothing to fight for 5 min (%s), kupo!' if idle else "🛑 **%s**'s %s has stopped, kupo!") % (
                 n, doing({'mode': fl['aa'][0]})) + tail)
             fl['aa'] = None
+        if fl.get('aa') and (a.get('beads') or 0) > fl.get('beads', 0):
+            say('item', '✨ **%s** earned {:,} escha beads: {:,} from %d dragon%s so far, kupo!'.format(a['beads'] - fl['beads'], a['beads']) % (n, a.get('dragons') or 1, '' if (a.get('dragons') or 1) == 1 else 's'), True)
+            fl['beads'] = a['beads']
 
 
 # --- setup -------------------------------------------------------------------
@@ -443,9 +510,10 @@ def make_bot(cfg, game):
         if not s:
             e.description = 'Not seen yet, kupo.'
             return e
-        icon = {'engaged': '⚔️', 'dead': '💀', 'resting': '🏕️', 'mount': '🐤', 'chocobo': '🐤', 'event': '💬'}.get(s.get('status'), '🧍')
+        act = s.get('activity') or {'engaged': 'fighting', 'idle': 'standing', 'event': 'talking', 'mount': 'riding', 'chocobo': 'riding'}.get(s.get('status'), str(s.get('status')))
+        icon = {'fighting': '⚔️', 'dead': '💀', 'resting': '🏕️', 'riding': '🐤', 'talking': '💬', 'walking': '🚶'}.get(act, '🧍')
         if on:
-            d = ['%s **%s** in %s' % (icon, first_up(str(s.get('status'))), s.get('zone'))]
+            d = ['%s **%s** - %s' % (icon, first_up(act), place(s))]
             left = abyssea(s, now)
             if left is not None:
                 d.append('🌀 Abyssea: **%d min** left (until <t:%d:t>)' % (left // 60, s['visitant_end']))
@@ -457,19 +525,15 @@ def make_bot(cfg, game):
             if t and t.get('name') != name:
                 d.append('🎯 %s, %s%%' % (t.get('name'), t.get('hpp')))
         else:
-            d = ['💤 **Offline**, last in %s' % s.get('zone')]
+            d = ['💤 **Offline** - last in %s' % place(s)]
         if on and pace(s):
             d.append(pace(s))
         e.description = '\n'.join(d + ['Updated <t:%d:R>' % int(s.get('updated') or 0)])
         f = farm_info(s, now)
-        if f and f['lines']:
-            live = on and f['running'] and f['age'] < 90
-            e.add_field(name=farm_title(f) + ('' if live else ' (not running)'), value=cut(farm_text(dict(f, running=live)), 1000), inline=False)
+        t, text = status_block(s, f, on, now)
+        e.add_field(name=cut(t, 250), value=cut(text, 1000), inline=False)
         if not on:
             return e
-        a = s.get('aa') or {}
-        if a.get('mode') and not (f and f['running'] and f['age'] < 90) and s.get('idle', 0) < 300:
-            e.add_field(name='⚔️ ' + first_up(doing(a)), value=cut('%sStarted <t:%d:R>' % (a['what'] + '\n' if a.get('what') else '', a.get('since') or 0), 1000), inline=False)
         bag = '🎒 %s\nPrism Powder %s\nSilent Oil %s' % (s.get('inventory'), s.get('prism_powder'), s.get('silent_oil'))
         if cfg['show_gil']:
             bag += '\nGil {:,}'.format(int(s.get('gil') or 0))
@@ -477,7 +541,7 @@ def make_bot(cfg, game):
         if s.get('party'):
             e.add_field(name='Party', value=cut('\n'.join('%s %s' % (p.get('name'), '💀' if p.get('hpp') == 0 else '%s%%' % p.get('hpp')) for p in s['party']), 1000))
         if s.get('buffs'):
-            e.add_field(name='Buffs', value=cut(', '.join(map(str, s['buffs'])), 300), inline=False)
+            e.add_field(name='Buffs', value=cut(', '.join(b if n == 1 else '%s x%d' % (b, n) for b, n in Counter(map(str, s['buffs'])).items()), 300), inline=False)
         return e
 
     def cid(name, act):
@@ -500,7 +564,7 @@ def make_bot(cfg, game):
             self.add_item(self.box)
 
         async def on_submit(self, it):
-            await self.bot.run_commands(it, self.name, [re.sub(r'^/+', '', self.box.value.strip())])
+            await self.bot.run_commands(it, self.name, [game.typed(self.box.value)])
 
     class Bot(discord.Client):
         def __init__(self):
@@ -577,9 +641,14 @@ def make_bot(cfg, game):
         async def tick(self, now):
             st = game.statuses()
             for n, s in st.items():
-                f = farm_info(s, now)
-                if f and f['farm'] and f['running'] and f['age'] < 90 and self.state['farms'].get(n) != f['farm']:
-                    self.state['farms'][n] = f['farm']
+                f, a = farm_info(s, now), s.get('aa') or {}
+                farm = None
+                if f and f['running'] and f['age'] < 90:
+                    farm = f['farm']
+                elif a.get('mode') == 'farm' and a.get('what') and age(s, now) <= FRESH:
+                    farm = 'di' if a['what'] == 'beads' else a['what']
+                if farm and self.state['farms'].get(n) != farm:
+                    self.state['farms'][n] = farm
                     save_json(STATE, self.state)
             if cfg['alerts']:
                 for text in self.watch.step(st, cfg['characters'], now):
@@ -658,6 +727,8 @@ def make_bot(cfg, game):
                     b = buttons[i]
                     if b.get('show') == 'farm':
                         await self.farm_status(it, name)
+                    elif b.get('farm') == 'di':
+                        await self.farm_di(it, name, i, yes)
                     elif b.get('edit'):
                         await it.response.send_modal(CommandBox(self, name, b['edit']))
                     elif b.get('confirm') and not yes:
@@ -669,15 +740,36 @@ def make_bot(cfg, game):
             except discord.HTTPException as e:
                 log.warning('button: %s', e)
 
+        async def farm_di(self, it, name, i, yes):
+            now, cmd = time.time(), 'aa farm %s' % game.di_word()
+            s = game.statuses().get(name) or {}
+            f, a = farm_info(s, now), s.get('aa') or {}
+            pop = bool(f and f['running'] and f['age'] < 90)
+            if age(s, now) <= FRESH and (pop or a.get('mode') == 'farm'):
+                if not pop and farming(a) == 'Domain Invasion':
+                    await it.response.send_message('%s is on the Domain Invasion farm already, kupo.' % name, ephemeral=True)
+                    return
+                if not yes:
+                    v = discord.ui.View(timeout=None)
+                    v.add_item(discord.ui.Button(label='Yes, switch to DI', style=discord.ButtonStyle.danger, custom_id=cid(name, 'y%d' % i)))
+                    await it.response.send_message('%s is farming %s. Stop that and farm Domain Invasion?' % (
+                        name, many(f['item']) if pop and f.get('item') else farming(a) or 'something'), view=v, ephemeral=True)
+                    return
+                await self.run_commands(it, name, ['aa farm stop', 'wait 3', cmd])
+                return
+            await self.run_commands(it, name, [cmd])
+
         async def farm_status(self, it, name):
             now = time.time()
             s = game.statuses().get(name)
-            f = farm_info(s, now) if s else None
-            if not f or not f['lines']:
+            if not s:
                 await it.response.send_message('No farm to report for %s, kupo.' % name, ephemeral=True)
                 return
-            live = age(s, now) <= FRESH and f['running'] and f['age'] < 90
-            e = discord.Embed(title=farm_title(f), colour=0x3BA55D if live else 0x747F8D, description=cut(farm_text(dict(f, running=live), True), 4000))
+            f, on, a = farm_info(s, now), age(s, now) <= FRESH, s.get('aa') or {}
+            pop = bool(on and f and f['running'] and f['age'] < 90)
+            live = pop or bool(on and a.get('mode'))
+            t, text = status_block(s, f, on, now, True)
+            e = discord.Embed(title=cut(t, 250), colour=0x3BA55D if live else 0x747F8D, description=cut(text, 4000))
             left = abyssea(s, now)
             if live and left is not None:
                 e.description += '\n🌀 Abyssea: **%d min** left' % (left // 60)
@@ -685,7 +777,7 @@ def make_bot(cfg, game):
                 e.description += '\n' + pace(s)
             if not live:
                 e.description += '\n\nNot running. **Restart farm** gets it going again, kupo!'
-            e.set_footer(text='%s, as of %s' % (name, time.strftime('%H:%M:%S', time.localtime(f['at']))))
+            e.set_footer(text='%s, as of %s' % (name, time.strftime('%H:%M:%S', time.localtime(f['at'] if pop else s.get('updated') or now))))
             await it.response.send_message(embed=e, ephemeral=True)
 
         async def run_commands(self, it, name, commands):

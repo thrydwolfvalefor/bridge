@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.3.1**
+Current version: **1.4.0**
 
 ## Install
 
@@ -41,6 +41,7 @@ The status file holds:
 - name and job;
 - HP, MP and TP, with HP% and MP%;
 - status: idle, engaged, dead, resting, event or mount;
+- activity: walking, fighting, resting, standing, riding, talking or dead;
 - zone, zone id and position;
 - target: name, HP%, distance, and whether it is claimed;
 - gil, and inventory used / max;
@@ -64,7 +65,9 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target, bags, party and buffs. Under each card are buttons: Restart farm, Farm status, Reload AA, Top off pots, Stop AA, GH full, ML smart, ML login, and Command… for anything else on the allow list. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target, bags, party and buffs. Under each card are buttons: Farm DI, Farm status, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, and Command… for anything else on the allow list. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+
+**Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm di`), or your own route called `beads1` if AutoAttack has one. If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads1` do the same.
 
 **Farm status** shows the farm, how many you have, the loop's progress, the current step and the next three, the pop items still needed, and when the next loop starts. It reads AutoAttack's status file (at most about 30 s old) and sends nothing to the game. For AutoAttack's full text, use Command… with `aa farm status`.
 
