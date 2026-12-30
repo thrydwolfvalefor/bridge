@@ -421,16 +421,19 @@ def job_line(s):
     return out
 
 
+def location(s, cfg):
+    return 'Mog House' if s.get('mog_house') else first_up(cfg['places'].get(str(s.get('zone')), place(s)))
+
+
 def headline(s, f, on, now, cfg):
-    """(what the character is up to in a few words, whether that says where)."""
-    where = 'the Mog House' if s.get('mog_house') else cfg['places'].get(str(s.get('zone')), place(s))
+    """(what the character is up to in a few words, whether that says how: walking, fighting ...)."""
     a, act = s.get('aa') or {}, s.get('activity')
     if not on:
-        return 'Offline, last seen in ' + where, True
+        return 'Offline', True
     if act == 'dead' or s.get('status') == 'dead':
-        return 'Dead in ' + where, True
+        return 'Dead', True
     if f and f['running'] and f['age'] < 90:
-        return ('Farming ' + many(f['item']) if f.get('item') else 'Farming in ' + where), not f.get('item')
+        return 'Farming' + (' ' + many(f['item']) if f.get('item') else ''), False
     if a.get('mode') == 'farm':
         return 'Farming ' + farming(a), False
     if a.get('mode') and s.get('idle', 0) < 300:
@@ -438,10 +441,10 @@ def headline(s, f, on, now, cfg):
         if a['mode'] == 'fight' and mates:
             return 'EP farming with ' + ', '.join(mates), False
         if a['mode'] == 'fight' or (s.get('rates') or {}).get('ep'):
-            return 'Farming EP in ' + where, True
-        return 'Fighting in ' + where, True
-    return {'fighting': 'Fighting in ', 'walking': 'Wandering around ', 'resting': 'Resting in ', 'riding': 'Riding through ',
-            'talking': 'Chatting with the locals in '}.get(act, 'Chillin in ') + where, True
+            return 'Farming EP', False
+        return 'Fighting', True
+    return {'fighting': 'Fighting', 'walking': 'Wandering around', 'resting': 'Resting', 'riding': 'Riding',
+            'talking': 'Chatting with the locals'}.get(act, 'Chillin'), True
 
 
 def answer(lines, n=12, size=1700):
@@ -1207,9 +1210,9 @@ def make_bot(cfg, game):
             e.description = '**%s**\nNot seen yet, kupo.' % name
             return [e]
         f = farm_info(s, now)
-        head, says_where = headline(s, f, on, now, cfg)
+        head, says_how = headline(s, f, on, now, cfg)
         # bold, not a title or headings: Discord puts a gap after those. Then one empty line.
-        top = ['**%s**' % x for x in (name, job_line(s), cut(head, 120)) if x]
+        top = ['**%s**' % x for x in (name, job_line(s), location(s, cfg), cut(head, 120)) if x]
         cards = [e]
         if pic:
             h = discord.Embed(colour=col, description='\n'.join(top))
@@ -1220,7 +1223,7 @@ def make_bot(cfg, game):
         act = s.get('activity') or {'engaged': 'fighting', 'idle': 'standing', 'event': 'talking', 'mount': 'riding', 'chocobo': 'riding'}.get(s.get('status'), str(s.get('status')))
         icon = {'fighting': '⚔️', 'dead': '💀', 'resting': '🏕️', 'riding': '🐤', 'talking': '💬', 'walking': '🚶'}.get(act, '🧍')
         if on:
-            d = [] if says_where else ['%s **%s** - %s' % (icon, first_up(act), place(s))]
+            d = [] if says_how else ['%s **%s**' % (icon, first_up(act))]
             left = abyssea(s, now)
             if left is not None:
                 d.append('🌀 Abyssea: **%d min** left (until <t:%d:t>)' % (left // 60, s['visitant_end']))
