@@ -563,6 +563,107 @@ def gear_grid(ffxi, gear):
     return im
 
 
+def ffxi_window(name):
+    """The game window of a character: (handle, None), or (None, why). Windows only."""
+    if sys.platform != 'win32':
+        return None, 'this is not Windows'
+    import ctypes
+    from ctypes import wintypes as w
+    u = ctypes.WinDLL('user32', use_last_error=True)
+    found = []
+    proc = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    k = ctypes.WinDLL('kernel32', use_last_error=True)
+    k.OpenProcess.restype, k.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
+
+    def exe(h):   # the program a window belongs to
+        pid = w.DWORD()
+        u.GetWindowThreadProcessId(w.HWND(h), ctypes.byref(pid))
+        p = k.OpenProcess(0x1000, False, pid.value)
+        if not p:
+            return ''
+        b, n = ctypes.create_unicode_buffer(1024), w.DWORD(1024)
+        k.QueryFullProcessImageNameW(w.HANDLE(p), 0, b, ctypes.byref(n))
+        k.CloseHandle(w.HANDLE(p))
+        return b.value.replace('/', '\\').split('\\')[-1].lower()
+
+    @proc
+    def each(h, _):
+        b = ctypes.create_unicode_buffer(256)
+        u.GetClassNameW(w.HWND(h), b, 256)
+        if u.IsWindowVisible(w.HWND(h)) and (b.value.lower() == 'ffxiclass' or exe(h) == 'pol.exe'):
+            u.GetWindowTextW(w.HWND(h), b, 256)
+            found.append((h, b.value))
+        return True
+    u.EnumWindows(each, 0)
+    mine = [h for h, t in found if t.strip().lower() == name.lower()]
+    if not mine and len(found) == 1:
+        mine = [found[0][0]]
+    if not mine:
+        return None, "I can't find %s's game window (windows: %s)" % (name, ', '.join(t for _, t in found) or 'none')
+    if u.IsIconic(w.HWND(mine[0])):
+        return None, 'the game is minimized'
+    return mine[0], None
+
+
+def grab(name):
+    """A picture of the character's game window, also when other windows are in front of it.
+    (picture, None) or (None, why)."""
+    h, why = ffxi_window(name)
+    if not h:
+        return None, why
+    import ctypes
+    from ctypes import wintypes as w
+    from PIL import Image, ImageGrab
+    u, g = ctypes.WinDLL('user32', use_last_error=True), ctypes.WinDLL('gdi32', use_last_error=True)
+    for lib, fn, res, args in (
+            (u, 'GetWindowDC', w.HDC, [w.HWND]), (u, 'ReleaseDC', ctypes.c_int, [w.HWND, w.HDC]),
+            (u, 'PrintWindow', w.BOOL, [w.HWND, w.HDC, w.UINT]), (u, 'GetWindowRect', w.BOOL, [w.HWND, ctypes.POINTER(w.RECT)]),
+            (u, 'GetClientRect', w.BOOL, [w.HWND, ctypes.POINTER(w.RECT)]), (u, 'ClientToScreen', w.BOOL, [w.HWND, ctypes.POINTER(w.POINT)]),
+            (u, 'WindowFromPoint', w.HWND, [w.POINT]),
+            (g, 'CreateCompatibleDC', w.HDC, [w.HDC]), (g, 'CreateCompatibleBitmap', w.HBITMAP, [w.HDC, ctypes.c_int, ctypes.c_int]),
+            (g, 'SelectObject', w.HGDIOBJ, [w.HDC, w.HGDIOBJ]), (g, 'DeleteObject', w.BOOL, [w.HGDIOBJ]), (g, 'DeleteDC', w.BOOL, [w.HDC]),
+            (g, 'GetDIBits', ctypes.c_int, [w.HDC, w.HBITMAP, w.UINT, w.UINT, ctypes.c_void_p, ctypes.c_void_p, w.UINT])):
+        f = getattr(lib, fn)
+        f.restype, f.argtypes = res, args
+    r, c, p = w.RECT(), w.RECT(), w.POINT(0, 0)
+    u.GetWindowRect(h, ctypes.byref(r))
+    u.GetClientRect(h, ctypes.byref(c))
+    u.ClientToScreen(h, ctypes.byref(p))
+    W, H = r.right - r.left, r.bottom - r.top
+    if W < 100 or H < 100 or c.right < 100 or c.bottom < 100:
+        return None, 'the game window has no size'
+
+    def black(im):
+        return im is None or max(hi for _, hi in im.convert('RGB').getextrema()) < 16
+    im = None
+    dc = u.GetWindowDC(h)
+    mem = g.CreateCompatibleDC(dc)
+    bmp = g.CreateCompatibleBitmap(dc, W, H)
+    old = g.SelectObject(mem, bmp)
+    try:
+        ok = u.PrintWindow(h, mem, 2)   # 2 = what the desktop shows of it, 3D included
+        g.SelectObject(mem, old)
+        # BITMAPINFOHEADER: 32 bits, top row first
+        head = (ctypes.c_uint32 * 10)(40, W, 2 ** 32 - H, 1 | 32 << 16, 0, W * H * 4, 0, 0, 0, 0)
+        buf = ctypes.create_string_buffer(W * H * 4)
+        if ok and g.GetDIBits(mem, bmp, 0, H, buf, head, 0) == H:
+            im = Image.frombuffer('RGB', (W, H), buf.raw, 'raw', 'BGRX', 0, 1)
+            x, y = p.x - r.left, p.y - r.top   # without the frame
+            im = im.crop((x, y, x + c.right, y + c.bottom))
+    finally:
+        g.DeleteObject(bmp)
+        g.DeleteDC(mem)
+        u.ReleaseDC(h, dc)
+    if not black(im):
+        return im, None
+    # off the screen itself, but only where nothing else covers the game
+    for fx, fy in ((.5, .5), (.05, .05), (.95, .05), (.05, .95), (.95, .95), (.5, .2), (.5, .8)):
+        if u.WindowFromPoint(w.POINT(int(p.x + c.right * fx), int(p.y + c.bottom * fy))) != h:
+            return None, 'Windows gave a black picture, and other windows cover the game'
+    im = ImageGrab.grab((p.x, p.y, p.x + c.right, p.y + c.bottom), all_screens=True)
+    return (None, 'the picture was black') if black(im) else (im.convert('RGB'), None)
+
+
 def find_me(shots):
     """Where the character is in screenshots taken a quarter turn apart: the part that changes.
     (left, top, right, bottom) in pixels, or None."""
@@ -822,7 +923,7 @@ def make_bot(cfg, game):
         dead = s.get('status') == 'dead'
         col = 0x747F8D if not on else 0xD83C3E if dead else 0x3BA55D
         e = discord.Embed(title=' · '.join(filter(None, (name, s.get('job')))), colour=col)
-        e.set_footer(text=PC)
+        e.set_footer(text=PC + (' · Bridge v%s' % s['version'] if s and s.get('version') else ''))
         if not s:
             e.description = 'Not seen yet, kupo.'
             return e
@@ -1161,7 +1262,7 @@ def make_bot(cfg, game):
                     sizes = got
                 else:
                     game.withdraw(name, [command])
-                    why = 'no screenshot came. Is the game window minimized?'
+                    why = 'its screenshot command wrote no file'
                 pics = []
                 for p in new[:want]:
                     try:
@@ -1172,8 +1273,46 @@ def make_bot(cfg, game):
                         log.warning('screenshot %s: %s', p, e)
                 return (pics, None) if len(pics) == want else ([], why if limit == 0 or len(new) < want else 'a screenshot could not be read')
 
+        async def window(self, name):
+            try:
+                im, why = await asyncio.wait_for(asyncio.to_thread(grab, name), 10)
+            except (OSError, ValueError, AttributeError, asyncio.TimeoutError) as e:
+                im, why = None, 'the window picture failed (%s %s)' % (type(e).__name__, e)
+            if not im:
+                log.info('window picture of %s: %s', name, why)
+            return im, why
+
+        async def turns(self, name):
+            """bridge portrait: Bridge turns the character and says when; four window pictures."""
+            async with self.camera:
+                pos, pics, end = game.out_size(name), {}, time.time() + 30
+                game.send(name, ['bridge portrait'])
+                while time.time() < end:
+                    await asyncio.sleep(0.25)
+                    text = '\n'.join(game.out_since(name, pos))
+                    m = re.search(r'portrait: (?:not now|stopped) ?\((.*)\)', text)
+                    if m:
+                        return [], m.group(1)
+                    for i in map(int, re.findall(r'portrait: shot (\d)', text)):
+                        if i not in pics:
+                            pics[i], why = await self.window(name)
+                            if not pics[i]:
+                                return [], why
+                    if 'portrait: done' in text:
+                        pics = [pics[i] for i in sorted(pics)]
+                        if len(pics) == 4 and len({p.size for p in pics}) == 1:
+                            return pics, None
+                        return [], 'a picture was missed'
+                game.withdraw(name, ['bridge portrait'])
+                return [], 'Bridge did not answer'
+
         async def portraits(self, name):
-            pics, why = await self.shots(name, 'bridge portrait', 4, 25)
+            im, why = await self.window(name)
+            if im:
+                pics, why = await self.turns(name)
+            else:
+                pics, more = await self.shots(name, 'bridge portrait files', 4, 25)
+                why = None if pics else '%s; Windower: %s' % (why, more)
             if not pics:
                 return None, why
             box = await asyncio.to_thread(find_me, pics)
@@ -1289,7 +1428,11 @@ def make_bot(cfg, game):
                 await it.response.send_message(why, ephemeral=True)
                 return
             await it.response.defer(ephemeral=True, thinking=True)
-            pics, why = await self.shots(name, 'screenshot png', 1, 15)
+            im, why = await self.window(name)
+            pics = [im] if im else []
+            if not im:
+                pics, more = await self.shots(name, 'screenshot png', 1, 15)
+                why = '%s. Windower: %s.' % (why, more)
             if not pics:
                 await it.edit_original_response(content='No picture, kupo: %s' % why)
                 return
@@ -1482,6 +1625,12 @@ def main():
         logging.getLogger('discord').addHandler(h)
     log.setLevel(logging.INFO)
     logging.getLogger('discord').setLevel(logging.WARNING)
+    if sys.platform == 'win32':
+        try:   # real pixels, also with display scaling
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except (OSError, AttributeError):
+            pass
     lock = socket.socket()
     try:   # one bot per PC
         lock.bind(('127.0.0.1', 47654))

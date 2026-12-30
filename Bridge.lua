@@ -45,10 +45,14 @@ game somehow"): bridge portrait (turns you on the spot and takes four clean scre
 standing idle), screenshot png, what you wear now / in TP / at a weapon skill / idle, tells
 (data/tells_<character>.txt) with input /tell for the answer, and drops (data/drops_<character>.txt).
 v1.6.1 (Mark, 12-30: a reload Bridge button): the bot only -- Update Bridge.
+v1.6.2 (Mark, 12-30: "no screenshot came", "add a small bridge version next to the device"):
+version in the status file. Windower's screenshot command can report a file it never wrote (known
+with D3D wrappers), so bridge portrait now only turns you and says when ("portrait: shot N"); the
+bot photographs the window. bridge portrait files = Windower's screenshots, the way before.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.6.1'
+_addon.version = '1.6.2'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -80,7 +84,7 @@ local ALLOW_DEFAULT = {
     '^aa$', '^aa%s', '^gh%s', '^gh$', '^ml%s', '^ml$', '^gs%s',
     '^lua [rlu] [%w_%-]+$', '^lua reload [%w_%-]+$', '^lua load [%w_%-]+$', '^lua unload [%w_%-]+$',
     '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge status$',
-    '^bridge portrait$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
+    '^bridge portrait$', '^bridge portrait files$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
 }
 local function allow_list()
     local f = io.open(DIR .. 'allow.txt', 'r')
@@ -335,7 +339,7 @@ end)
 -- v1.6.0: the portrait. The camera can't be moved from here, so you turn on the spot: four
 -- screenshots a quarter turn apart, then back. The bot finds you in them (you are what changes).
 -- ---------------------------------------------------------------------------
-function B.portrait()
+function B.portrait(files)
     local p, me = windower.ffxi.get_player(), windower.ffxi.get_mob_by_target('me')
     local why = not (p and me and me.x) and 'not in the game yet'
         or B.shooting and 'already taking one'
@@ -354,8 +358,8 @@ function B.portrait()
             if not q or q.status ~= 0 or not m or (m.x - x) ^ 2 + (m.y - y) ^ 2 > 0.25 then ok = false; break end
             windower.ffxi.turn(f0 + i * math.pi / 2)
             coroutine.sleep(1)
-            windower.send_command('screenshot png hide')
-            coroutine.sleep(1.2)
+            if files then windower.send_command('screenshot png hide'); coroutine.sleep(1.2)
+            else out('portrait: shot ' .. (i + 1)); coroutine.sleep(2) end
         end
         if ok then windower.ffxi.turn(f0) end
         B.shooting = nil
@@ -626,6 +630,7 @@ local function build_status()
     local S = {
         updated = os.time(),
         updated_text = os.date('%Y-%m-%d %H:%M:%S'),
+        version = _addon.version,   -- v1.6.2
         name = p.name,
         job = string.format('%s%s/%s%s', tostring(p.main_job or '?'), tostring(p.main_job_level or ''), tostring(p.sub_job or '-'), tostring(p.sub_job_level or '')),
         hp = p.vitals and p.vitals.hp, max_hp = p.vitals and p.vitals.max_hp, hpp = p.vitals and p.vitals.hpp,
@@ -802,7 +807,7 @@ windower.register_event('addon command', function(cmd, arg)
     if cmd == 'update' then
         B.update((arg or ''):lower() == 'check')
     elseif cmd == 'portrait' then
-        B.portrait()
+        B.portrait((arg or ''):lower() == 'files')
     elseif cmd == 'status' then
         write_status()
         windower.add_to_chat(207, '[Bridge] status written: ' .. DIR .. 'status/' .. tostring(me_name()) .. '.json')
