@@ -888,7 +888,9 @@ class Cutter:
         """How much each pixel belongs to the person, as a grey picture."""
         import numpy as np
         from PIL import Image
-        a = np.asarray(im.convert('RGB').resize((320, 320), Image.Resampling.LANCZOS), dtype=np.float32)
+        im2 = im.convert('RGB').resize((320, 320), Image.Resampling.LANCZOS)
+        im2 = relight(im2, light_curve(im2))   # a dark scene: bring it up first
+        a = np.asarray(im2, dtype=np.float32)
         a = (a / max(float(a.max()), 1) - (.485, .456, .406)) / (.229, .224, .225)
         r = cls.run.run(None, {cls.run.get_inputs()[0].name: a.transpose(2, 0, 1)[None].astype(np.float32)})[0][0, 0]
         r = (r - r.min()) / max(float(r.max() - r.min()), 1e-6)
@@ -1087,15 +1089,60 @@ def scenery(kind, z):
     return fade((58, 60, 70), (32, 33, 40))   # dark
 
 
-def finish(r, f, back, edge, z=320):
+def light_curve(im, mask=None, light=0):
+    """A brightness curve (256 values) that brings a dark character up to a well-lit one: his
+    darkest and lightest parts go to black and white, his middle tone to a set brightness.
+    light: steps brighter (+) or darker (-) than that."""
+    h = im.convert('L').histogram(mask)
+    n = sum(h)
+    if n < 50:
+        return None
+
+    def at(p):
+        c = 0
+        for v, k in enumerate(h):
+            c += k
+            if c >= n * p:
+                return v
+        return 255
+    lo, mid, hi = at(.01) * .8, at(.5), at(.985)
+    hi = max(hi, lo + 60)   # not more than about four times brighter: that would be only noise
+    m = max(.02, min(.98, (mid - lo) / (hi - lo)))
+    want = max(.12, min(.85, .45 * 1.18 ** light))
+    g = max(.35, min(1.6, math.log(want) / math.log(m)))
+    if light == 0 and g > 1:
+        g = 1   # bright enough already: leave it
+    return [round(255 * max(0, min(1, (v - lo) / (hi - lo))) ** g) for v in range(256)]
+
+
+def relight(im, curve):
+    from PIL import Image, ImageEnhance
+    if not curve:
+        return im
+    rgb = im.convert('RGB').point(curve * 3)
+    rgb = ImageEnhance.Color(rgb).enhance(1.12)   # lifting the shadows washes colours out a little
+    if im.mode == 'RGBA':
+        rgb = Image.merge('RGBA', (*rgb.split(), im.getchannel('A')))
+    return rgb
+
+
+def finish(r, f, back, edge, z=320, light=0):
     """The portrait: the cut-out r['cut'] (or the plain picture) in frame f, on a background, with a border."""
     from PIL import Image, ImageChops, ImageDraw, ImageFilter
     if not r['cut']:
         back = 'game'
-    if back == 'game':
-        im = cutout(r['im'].convert('RGB'), *f, z).convert('RGBA')
-    else:
+    # the light is measured on the character alone (or the middle of the picture without a cut-out)
+    if r['cut']:
         who = cutout(r['cut'], *f, z)
+        curve = light_curve(who, who.getchannel('A').point(lambda v: 255 if v > 200 else 0), light)
+    else:
+        q = Image.new('L', (z, z))
+        ImageDraw.Draw(q).ellipse((z * .2, z * .1, z * .8, z), fill=255)
+        curve = light_curve(cutout(r['im'].convert('RGB'), *f, z), q, light)
+    if back == 'game':
+        im = relight(cutout(r['im'].convert('RGB'), *f, z), curve).convert('RGBA')
+    else:
+        who = relight(who, curve)
         if back == 'clear':
             im = who
         else:
@@ -1787,7 +1834,7 @@ def make_bot(cfg, game):
                             x, y, z = r['frame']
                             back, edge = c.get('back', 'game' if c.get('bg') else 'crystal'), c.get('edge', 'gold')
                             if r['sure'] and (r['cut'] or back == 'game'):
-                                self.keep_portrait(n, finish(r, [x + c['dx'] * z, y + c['dy'] * z, c['z'] * z], back, edge))
+                                self.keep_portrait(n, finish(r, [x + c['dx'] * z, y + c['dy'] * z, c['z'] * z], back, edge, light=c.get('light', 0)))
                             else:
                                 why = 'not made out'
                         log.info('portrait of %s: %s', n, why or 'taken')
@@ -1814,12 +1861,12 @@ def make_bot(cfg, game):
                 return
             c = self.state.get('frame', {}).get(name, {})   # the look you chose last
             back, edge = c.get('back', 'crystal'), c.get('edge', 'gold')
-            self.picks[name] = {'pics': pics, 'i': None, 'f': None, 'back': back, 'edge': edge}
+            self.picks[name] = {'pics': pics, 'i': None, 'f': None, 'back': back, 'edge': edge, 'light': c.get('light', 0)}
             v = discord.ui.View(timeout=None)
             for i in range(4):
                 v.add_item(discord.ui.Button(label=str(i + 1), style=discord.ButtonStyle.primary, custom_id=cid(name, 'p%d' % (i + 1))))
             await it.edit_original_response(content='Which one, kupo? Next you can move it and choose its background and border.' + ('' if any(r['cut'] for r in pics) else '\n-# The background could not be taken out this time.'), attachments=[discord.File(png(sheet(
-                [finish(r, r['frame'], back, edge, 360) for r in pics])), 'portraits.png')], view=v)
+                [finish(r, r['frame'], back, edge, 360, c.get('light', 0)) for r in pics])), 'portraits.png')], view=v)
 
         async def frame_portrait(self, it, name, pick=None, do=None):
             """After the choice: move and zoom until it is right, then save."""
@@ -1848,6 +1895,8 @@ def make_bot(cfg, game):
             if do in ('u', 'd', 'l', 'r'):   # the arrows move him inside the border
                 f[0] += {'l': .08, 'r': -.08}.get(do, 0) * f[2]
                 f[1] += {'u': .08, 'd': -.08}.get(do, 0) * f[2]
+            elif do in ('b', 'x'):
+                k['light'] = max(-6, min(6, k['light'] + (1 if do == 'b' else -1)))
             elif do in ('+', '-'):
                 z = f[2] * (.8 if do == '+' else 1.25)
                 z = max(40, min(z, im.width, im.height))
@@ -1855,19 +1904,19 @@ def make_bot(cfg, game):
                 f[2] = z
             f[0] = max(f[2] / 2, min(f[0], im.width - f[2] / 2))
             f[1] = max(0, min(f[1], im.height - f[2]))
-            pic = await asyncio.to_thread(finish, r, f, k['back'], k['edge'])
+            pic = await asyncio.to_thread(finish, r, f, k['back'], k['edge'], 320, k['light'])
             if do == 's':
                 self.keep_portrait(name, pic)
                 if r['sure']:   # the automatic ones for other jobs copy this framing
                     x, y, z = r['frame']
-                    self.state.setdefault('frame', {})[name] = {'i': k['i'], 'dx': (f[0] - x) / z, 'dy': (f[1] - y) / z, 'z': f[2] / z, 'back': k['back'], 'edge': k['edge']}
+                    self.state.setdefault('frame', {})[name] = {'i': k['i'], 'dx': (f[0] - x) / z, 'dy': (f[1] - y) / z, 'z': f[2] / z, 'back': k['back'], 'edge': k['edge'], 'light': k['light']}
                     save_json(STATE, self.state)
                 self.picks.pop(name, None)
                 await it.response.edit_message(content='Saved. It will be on the card in a moment, kupo!', attachments=[], view=None)
                 return
             v = discord.ui.View(timeout=None)
-            for row, group in enumerate(((('⬆️ Up', 'u'), ('⬇️ Down', 'd'), ('⬅️ Left', 'l'), ('➡️ Right', 'r')),
-                                         (('Closer', '+'), ('Wider', '-'), ('Next picture', 'n'), ('Save', 's')))):
+            for row, group in enumerate(((('⬆️ Up', 'u'), ('⬇️ Down', 'd'), ('⬅️ Left', 'l'), ('➡️ Right', 'r'), ('☀️ Brighter', 'b')),
+                                         (('Closer', '+'), ('Wider', '-'), ('Next picture', 'n'), ('Save', 's'), ('🌙 Darker', 'x')))):
                 for label, a in group:
                     v.add_item(discord.ui.Button(label=label, custom_id=cid(name, 'k:' + a), row=row,
                                                  style=discord.ButtonStyle.success if a == 's' else discord.ButtonStyle.secondary))
