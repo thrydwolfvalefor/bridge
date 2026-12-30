@@ -19,6 +19,8 @@ Claude on your PC). Mark, 12-29: "let's build bridge".
   //bridge update          the newest version from GitHub (github.com/thrydwolfvalefor/bridge),
                            checked file by file, then Bridge reloads itself
   //bridge update check    only says whether a newer version is there
+  //bridge shutdown         finishes the fight, warps out, goes to the Mog Garden (AutoAttack does
+                           both trips), then /shutdown; //bridge shutdown cancel stops that
 
 v1.1.0 (Mark, 12-29: "ensure that bridge has an //bridge update, command to get the latest
 update from github")
@@ -85,15 +87,18 @@ v1.12.0 (Mark, 12-30: Inventory instead of Drop Junk, an Update AA button): aa u
 listened to for 90 s.
 v1.12.1 (Mark, 12-30: which bag for Save, and PullFromBags): the bot only.
 v1.12.2 (Mark, 12-30: Bridge on a friend's PC): the bot's setup asks who plays there.
+v1.13.0 (Mark, 12-30: "a button 'Shutdown' that finishes current fight, warps out, takes you to your
+mog garden, then does a shutdown"): //bridge shutdown, //bridge shutdown cancel.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.12.2'
+_addon.version = '1.13.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
 
 local B = {t_in = 0, t_st = 0, echo = 0}
+local Z = {gen = 0}   -- v1.13.0: the shutdown: step = what it is doing, failed = why it gave up
 local DIR = windower.addon_path .. 'data/'
 
 local function mkdirs()
@@ -120,7 +125,7 @@ local ALLOW_DEFAULT = {
     '^aa$', '^aa%s', '^gh%s', '^gh$', '^ml%s', '^ml$', '^gs%s',
     '^lua [rlu] [%w_%-]+$', '^lua reload [%w_%-]+$', '^lua load [%w_%-]+$', '^lua unload [%w_%-]+$',
     '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge status$',
-    '^bridge portrait$', '^bridge portrait files$', '^bridge portrait fast$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
+    '^bridge portrait$', '^bridge portrait files$', '^bridge portrait fast$', '^bridge shutdown$', '^bridge shutdown cancel$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
 }
 local function allow_list()
     local f = io.open(DIR .. 'allow.txt', 'r')
@@ -760,6 +765,7 @@ local function build_status()
     local okm, cs = pcall(windower.packets.last_incoming, 0x061)   -- v1.7.0: character stats, 0x65 = master level
     if okm and type(cs) == 'string' and #cs >= 0x66 then S.ml = cs:byte(0x66) end
     S.mog_house = info.mog_house or nil
+    S.shutdown, S.shutdown_failed = Z.step, Z.failed
     S.rates = {ep = rate(PTS.ep), cp = rate(PTS.cp), xp = rate(PTS.xp)}   -- v1.3.0
     S.dps = dps_now(p.name)
     S.totals = TOT
@@ -907,12 +913,133 @@ function B.update(check_only)
     coroutine.schedule(function() windower.send_command('lua r bridge') end, 1)
 end
 
+-- ---------------------------------------------------------------------------
+-- v1.13.0: //bridge shutdown -- everything happens here, so it goes on without Discord
+-- ---------------------------------------------------------------------------
+Z.garden = 280
+Z.town = {}   -- where the game may be closed at once when the garden can't be reached
+for _, z in ipairs({26, 48, 50, 53, 70, 71, 80, 87, 94, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242,
+    243, 244, 245, 246, 247, 248, 249, 250, 252, 256, 257, 280, 281, 284, 285}) do Z.town[z] = true end
+function Z.say(s) say('shutdown: ' .. s); out('shutdown: ' .. s) end
+function Z.set(step) Z.step = step; if step then Z.say(step) end; pcall(write_status) end
+function Z.zone() local i = windower.ffxi.get_info(); return i and i.logged_in ~= false and i.zone or 0 end
+function Z.safe() local i = windower.ffxi.get_info(); return i and (i.mog_house or Z.town[i.zone]) and true or false end
+-- waits; false = cancelled, or another character
+function Z.sleep(gen, s)
+    local e = os.clock() + s
+    repeat coroutine.sleep(math.min(0.5, s)) until os.clock() >= e or Z.gen ~= gen
+    local n = me_name()
+    return Z.gen == gen and (n == nil or n == Z.who)
+end
+-- engaged, or something close has you as its target's owner and still lives
+function Z.fighting()
+    local p = windower.ffxi.get_player()
+    if not p then return false end
+    if p.status == 1 then return true end
+    for _, m in pairs(windower.ffxi.get_mob_array() or {}) do
+        if m and m.is_npc and m.claim_id == p.id and m.status == 1 and (m.hpp or 0) > 0 and (m.distance or 1e9) < 625 then return true end
+    end
+    return false
+end
+function Z.go(gen)
+    local function sleep(s) return Z.sleep(gen, s) end
+    -- 1. the fight at hand; the moment it is over AA is told to stop, before it finds the next one
+    if Z.fighting() then
+        Z.set('finishing the fight')
+        local t0 = os.clock()
+        while Z.fighting() and os.clock() - t0 < 180 do if not sleep(0.3) then return end end
+    end
+    windower.send_command('aa stop')
+    if not sleep(0.5) then return end
+    windower.send_command('ml stop')
+    windower.send_command('gh stop')
+    if not sleep(3) then return end
+    local p = windower.ffxi.get_player()
+    if p and (p.status == 2 or p.status == 3) then return 'the character is dead' end
+    -- 2. out of the field
+    if not Z.safe() then
+        Z.set('warping out')
+        for try = 1, 3 do
+            if try > 1 then   -- AA may not be loaded
+                windower.send_command('lua load autoattack')
+                if not sleep(8) then return end
+            end
+            local z0, t0 = Z.zone(), os.clock()
+            windower.send_command('aa warp')
+            while os.clock() - t0 < 45 and (Z.zone() == z0 or not me_name()) do if not sleep(1) then return end end
+            if Z.zone() ~= z0 then break end
+        end
+        if not sleep(8) then return end   -- the new zone loads
+    end
+    -- 3. the garden; when he stands still for 45 s it is asked for again
+    if Z.zone() ~= Z.garden then
+        Z.set('going to the Mog Garden')
+        local t0, still, sent, lx, ly, lz = os.clock(), 0, 0, nil, nil, nil
+        while Z.zone() ~= Z.garden and os.clock() - t0 < 420 do
+            local m, z = windower.ffxi.get_mob_by_target('me'), Z.zone()
+            if sent == 0 or os.clock() - still >= 45 then
+                if sent >= 4 then break end
+                if sent > 0 then
+                    windower.send_command('lua load autoattack')
+                    if not sleep(6) then return end
+                end
+                windower.send_command('aa nav #z280')
+                sent, still = sent + 1, os.clock()
+            elseif not m or z ~= lz or not lx or math.abs(m.x - lx) + math.abs(m.y - ly) > 0.5 then
+                still = os.clock()
+            end
+            if m then lx, ly = m.x, m.y end
+            lz = z
+            if not sleep(1) then return end
+        end
+        if Z.zone() ~= Z.garden then
+            if not Z.safe() then return 'it got no further than ' .. ((res.zones[Z.zone()] or {}).en or 'the way home') end
+            Z.say('the Mog Garden could not be reached, but this is a town')
+            windower.send_command('aa stop')
+        end
+        if not sleep(12) then return end   -- everything loads
+    end
+    -- 4. good night
+    Z.set('closing the game')
+    for _ = 1, 3 do
+        windower.send_command('input /shutdown')
+        if not sleep(60) then return end   -- half a minute where the game counts down
+    end
+    return 'the game did not close'
+end
+function B.shutdown(cancel)
+    if cancel then
+        if not Z.step then return Z.say('nothing to cancel.') end
+        Z.gen = Z.gen + 1
+        windower.send_command('aa stop')
+        if Z.step == 'closing the game' then windower.send_command('input /shutdown off') end   -- the countdown
+        Z.say('cancelled.')
+        return Z.set(nil)
+    end
+    if Z.step then return Z.say('on its way already (' .. Z.step .. ').') end
+    if B.shooting then return Z.say('a portrait is being taken, try again in a moment.') end
+    local p = windower.ffxi.get_player()
+    if not p then return end
+    Z.gen, Z.failed, Z.who = Z.gen + 1, nil, p.name
+    local gen = Z.gen
+    Z.set('getting ready')
+    coroutine.schedule(function()
+        local why = Z.go(gen)
+        if Z.gen ~= gen then return end   -- cancelled
+        Z.failed = why
+        if why then Z.say('given up -- ' .. why .. '.') end
+        Z.set(nil)
+    end, 0)
+end
+
 windower.register_event('addon command', function(cmd, arg)
     cmd = (cmd or ''):lower()
     if cmd == 'update' then
         B.update((arg or ''):lower() == 'check')
     elseif cmd == 'portrait' then
         B.portrait((arg or ''):lower() == 'files', (arg or ''):lower() == 'fast')
+    elseif cmd == 'shutdown' then
+        B.shutdown((arg or ''):lower() == 'cancel')
     elseif cmd == 'status' then
         write_status()
         windower.add_to_chat(207, '[Bridge] status written: ' .. DIR .. 'status/' .. tostring(me_name()) .. '.json')

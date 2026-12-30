@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.12.2**
+Current version: **1.13.0**
 
 ## Install
 
@@ -70,13 +70,15 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons: Farm DI, Home, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, Party & buffs, Command… for anything else on the allow list, Gear, Screenshot, New portrait, Update Bridge (gets the newest version if there is one, reloads Bridge and restarts the bot), Inventory, Stock Up and Update AA. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons, a row for each category: fighting (Farm DI, Restart farm, Stop AA, Reload AA, Update AA), the character (Inventory, Gear, Party & buffs, Stock Up, Home), garden and mules (GH full, ML smart, ML login), and Bridge and the PC (Command…, Screenshot, New portrait, Update Bridge, which gets the newest version, reloads Bridge and restarts the bot, and Shutdown). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
 **Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm beads`). If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads` do the same. While that farm runs, the card also shows your dragon totals, once an NPC has told you them: ask for your totals while Bridge is loaded. They are kept in `data/dragons_<Character>.txt`, and kills after that talk show as +N.
 
 **Home** warps the character home with AutoAttack's `aa warp`: the Warp spell if it can cast it, else the Warp Ring. If a farm is running, it asks first, then stops the farm. It doesn't warp in the middle of a fight.
 
 **Stock Up** sends `aa buy stockup` (AutoAttack v9.29 or newer): the character travels to the shops and buys what is missing of 36 Prism Powder, 36 Silent Oil, 36 Red Curry Buns, 1 Instant Warp and 1 Instant Reraise III. If a farm is running, it asks first, then stops the farm. It only works for your `characters` and `farmers`.
+
+**Shutdown** asks once, then the game does it by itself, with or without Discord: it finishes the fight at hand (3 minutes at most) and stops AutoAttack, warps out, goes to the Mog Garden, and closes the game with `/shutdown`. If the garden can't be reached, it closes in a town; out in the field it gives up and you get an alert. Pressing it again offers to cancel. In game: `//bridge shutdown` and `//bridge shutdown cancel`. It needs AutoAttack for the trips.
 
 **Inventory** lists everything in the main inventory and the treasure pool: what GardenHelper does with it now, and what Claude advises, with the reason. Choose what to show, pick items, then **Save…**, **Sell**, **Drop**, **Drop when full** (only while farming with 5 or fewer free slots; otherwise its rule stays) or **Send…** (mailed as soon as there is 1; the other button takes any name and number). **Save…** also asks for the bag (`store_bag`) and whether to pull the item out of your other bags (`PullFromBags`); GardenHelper moves things at its `gh org` step, at the end of `gh full`, or at once with **Save and put away now**. **Claude's advice** does what is advised for each picked item. **Undo** takes the last change back, but not items that are gone. It asks again before dropping gear, Rare/Ex items or anything worth keeping. The rules go into GardenHelper's item table, which counts for all your characters; a copy of each day's first state is in `data/item_table_backups/`. The advice comes from `item_notes.txt`, which Claude worked out from NPC prices, recipes (both from the LandSandBoat project, so about right) and NM pop items; it doesn't know auction prices.
 

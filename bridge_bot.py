@@ -35,6 +35,7 @@ PC = re.sub(r'[^A-Za-z0-9-]', '', platform.node())[:24] or 'pc'
 STATE = os.path.join(DATA, 'bot_state_%s.json' % PC)
 
 FRESH = 30          # s: a status file older than this = the character is offline
+CLOSING = 'closing the game'   # Bridge's last step of a shutdown
 ALL = 'all'         # Bridge's inbox for whoever is logged in on this PC
 OFFLINE_ALERT = 180  # s without a status before the offline alert
 FARM_STALE = 180    # s without a farm line before "AA stopped reporting"
@@ -50,24 +51,30 @@ EXIT_SETUP, EXIT_RESTART = 3, 75
 # Your own list: "buttons" in bot_config.json (it replaces this one; 24 at most).
 # "not_on": characters whose card doesn't have the button; "only_on": the only ones that do.
 FRIENDS = ['Mythrandiir', 'Vayne', 'Scracheebrat']   # MuleLogger is not theirs
+# "row": one row of the card for each category.
 BUTTONS = [
-    {'label': 'Farm DI', 'style': 'green', 'farm': 'di'},
-    {'label': 'Home', 'style': 'blue', 'farm': 'home'},
-    {'label': 'Restart farm', 'style': 'green', 'commands': ['lua r autoattack', 'wait 8', 'aa farm {farm}']},
-    {'label': 'Reload AA', 'style': 'grey', 'commands': ['lua r autoattack']},
-    {'label': 'Stop AA', 'style': 'red', 'commands': ['aa stop']},
-    {'label': 'GH full', 'style': 'grey', 'commands': ['gh full']},
-    {'label': 'ML smart', 'style': 'grey', 'commands': ['ml smart'], 'not_on': FRIENDS},
-    {'label': 'ML login', 'style': 'grey', 'commands': ['ml login'], 'not_on': FRIENDS},
-    {'label': 'Party & buffs', 'style': 'grey', 'show': 'party'},
-    {'label': 'Command…', 'style': 'grey', 'edit': ''},
-    {'label': 'Gear', 'style': 'blue', 'show': 'gear'},
-    {'label': 'Screenshot', 'style': 'blue', 'show': 'screen'},
-    {'label': 'New portrait', 'style': 'grey', 'show': 'portrait'},
-    {'label': 'Update Bridge', 'style': 'grey', 'show': 'update'},
-    {'label': 'Inventory', 'style': 'blue', 'show': 'inventory'},
-    {'label': 'Stock Up', 'style': 'green', 'farm': 'stockup'},
-    {'label': 'Update AA', 'style': 'grey', 'farm': 'update_aa'},
+    # fighting
+    {'label': 'Farm DI', 'style': 'green', 'farm': 'di', 'row': 0},
+    {'label': 'Restart farm', 'style': 'green', 'commands': ['lua r autoattack', 'wait 8', 'aa farm {farm}'], 'row': 0},
+    {'label': 'Stop AA', 'style': 'red', 'commands': ['aa stop'], 'row': 0},
+    {'label': 'Reload AA', 'style': 'grey', 'commands': ['lua r autoattack'], 'row': 0},
+    {'label': 'Update AA', 'style': 'grey', 'farm': 'update_aa', 'row': 0},
+    # the character
+    {'label': 'Inventory', 'style': 'blue', 'show': 'inventory', 'row': 1},
+    {'label': 'Gear', 'style': 'blue', 'show': 'gear', 'row': 1},
+    {'label': 'Party & buffs', 'style': 'blue', 'show': 'party', 'row': 1},
+    {'label': 'Stock Up', 'style': 'blue', 'farm': 'stockup', 'row': 1},
+    {'label': 'Home', 'style': 'blue', 'farm': 'home', 'row': 1},
+    # garden and mules
+    {'label': 'GH full', 'style': 'green', 'commands': ['gh full'], 'row': 2},
+    {'label': 'ML smart', 'style': 'green', 'commands': ['ml smart'], 'not_on': FRIENDS, 'row': 2},
+    {'label': 'ML login', 'style': 'green', 'commands': ['ml login'], 'not_on': FRIENDS, 'row': 2},
+    # Bridge and the PC
+    {'label': 'Command…', 'style': 'grey', 'edit': '', 'row': 3},
+    {'label': 'Screenshot', 'style': 'grey', 'show': 'screen', 'row': 3},
+    {'label': 'New portrait', 'style': 'grey', 'show': 'portrait', 'row': 3},
+    {'label': 'Update Bridge', 'style': 'grey', 'show': 'update', 'row': 3},
+    {'label': 'Shutdown', 'style': 'red', 'show': 'shutdown', 'row': 3},
 ]
 DEFAULTS = {
     'token': '', 'channel': 'ffxi-bridge', 'characters': [],
@@ -1555,6 +1562,8 @@ class Watcher:
         zone = place(s)
 
         def say(kind, text, always=False):
+            if s.get('shutdown') and kind in ('start', 'stop', 'idle'):
+                return   # on the way to bed: of course the farm stopped
             if kind not in self.off and (always or now >= self.quiet.get(n, 0)):
                 res.append(text)
 
@@ -1566,12 +1575,15 @@ class Watcher:
         gone = now - self.seen[n] > OFFLINE_ALERT
         # another character logged in since: a character change, not a crash
         swapped = any(o != n and now - t <= FRESH and self.first.get(o, 0) > self.seen[n] for o, t in self.seen.items())
-        flag('gone', gone and not swapped, '💤 **%s** vanished from %s %d min ago! The game closed, crashed or logged out, kupo.' % (
+        flag('gone', gone and not swapped, '🌙 **%s** is home and the game on %s is closed. Good night, kupo!' % (n, PC) if s.get('shutdown') == CLOSING else '💤 **%s** vanished from %s %d min ago! The game closed, crashed or logged out, kupo.' % (
             n, zone, (now - self.seen[n]) // 60))
         if age(s, now) > FRESH:
             return
         if fl.pop('told_gone', None):
             say('back', '👋 **%s** is back, in %s. Welcome home, kupo!' % (n, zone), True)
+        if not new and s.get('shutdown_failed') and fl.get('no_bed') != s['shutdown_failed']:
+            say('stop', '⚠️ **%s** could not be shut down: %s. The game is still on, kupo.' % (n, s['shutdown_failed']), True)
+        fl['no_bed'] = s.get('shutdown_failed')
         flag('dead', s.get('status') == 'dead', '💀 **%s** has fallen in %s, kupo!' % (n, zone))
         m = re.match(r'(\d+)/(\d+)$', str(s.get('inventory')))
         flag('full', m and int(m.group(2)) > 0 and int(m.group(1)) >= int(m.group(2)), "🎒 **%s**'s bags are stuffed (%s), kupo!" % (n, s.get('inventory')))
@@ -1729,6 +1741,8 @@ def make_bot(cfg, game):
                 d.append('🎯 %s, %s%%' % (t.get('name'), t.get('hpp')))
         else:
             d = []
+        if on and s.get('shutdown'):
+            d.insert(0, '🌙 Shutting down: %s' % s['shutdown'])
         if on and pace(s):
             d.append(pace(s))
         e.description = '\n'.join(top + d + ['Updated <t:%d:R>' % int(s.get('updated') or 0)])
@@ -1745,15 +1759,29 @@ def make_bot(cfg, game):
     def cid(name, act):
         return 'bridge|%s|%s|%s' % (PC, name, act)
 
+    # a button goes by its name, not its place: one of an old card can't do something else
+    keys = []
+    for b in buttons:
+        k = plain(b['label'])[:30] or 'x'
+        keys.append(k if k not in keys else '%s%d' % (k, len(keys)))
+
+    def row(b, v, rows):
+        """Its category's row while there is room, else the next with some (5 rows of 5)."""
+        r = b['row'] if isinstance(b.get('row'), int) and 0 <= b['row'] <= 4 else max(rows, default=0)
+        while rows[r] >= 5 and r < 4:
+            r += 1
+        rows[r] += 1
+        return r
+
     def controls(name):
-        v = discord.ui.View(timeout=None)
-        for i, b in enumerate(buttons):   # i stays the button's number, also when some are left out
+        v, rows = discord.ui.View(timeout=None), Counter()
+        for i, b in enumerate(buttons):
             if name in b.get('not_on', ()) or b.get('only_on') and name not in b['only_on']:
                 continue
             v.add_item(discord.ui.Button(label=b['label'][:80], style=styles.get(b.get('style'), discord.ButtonStyle.secondary),
-                                         custom_id=cid(name, str(i)), row=len(v.children) // 5))
+                                         custom_id=cid(name, 'b:' + keys[i]), row=row(b, v, rows)))
         if not any('edit' in b and not b['edit'] for b in buttons):   # your own list without it
-            v.add_item(discord.ui.Button(label='Command…', custom_id=cid(name, 'cmd'), row=len(v.children) // 5))
+            v.add_item(discord.ui.Button(label='Command…', custom_id=cid(name, 'cmd'), row=min(4, max(rows, default=0) + (rows[max(rows, default=0)] >= 5))))
         return v
 
     class CommandBox(discord.ui.Modal):
@@ -2111,11 +2139,11 @@ def make_bot(cfg, game):
                 elif act == 'cmd':
                     await it.response.send_modal(CommandBox(self, to, card_of=name))
                 else:
-                    yes = act.startswith('y')
-                    i = int(act.lstrip('y'))
-                    if i >= len(buttons):
-                        await it.response.send_message('That button is from an older version.', ephemeral=True)
+                    yes = act.startswith('y:')
+                    if act[:2] not in ('b:', 'y:') or act[2:] not in keys:
+                        await it.response.send_message('That button is from an older version. The card gets new ones in a moment, kupo.', ephemeral=True)
                         return
+                    i = keys.index(act[2:])
                     b = buttons[i]
                     if (b.get('farm') in ('di', 'stockup') or any('{farm}' in c for c in b.get('commands', ()))) and own and name not in own:
                         await it.response.send_message('%s is not one of your farmers, kupo. If you mean it, type it in Command….' % name, ephemeral=True)
@@ -2140,13 +2168,15 @@ def make_bot(cfg, game):
                         await self.new_portrait(it, name)
                     elif b.get('show') in ('inventory', 'junk'):
                         await self.bag_page(it, seen)
+                    elif b.get('show') == 'shutdown':
+                        await self.shutdown(it, to, i, yes)
                     elif b.get('show') == 'update':
                         await self.update_bridge(it, seen)
                     elif 'edit' in b:
                         await it.response.send_modal(CommandBox(self, to, b['edit'], card_of=name))
                     elif b.get('confirm') and not yes:
                         v = discord.ui.View(timeout=None)
-                        v.add_item(discord.ui.Button(label='Yes, ' + b['label'], style=discord.ButtonStyle.danger, custom_id=cid(to, 'y%d' % i)))
+                        v.add_item(discord.ui.Button(label='Yes, ' + b['label'], style=discord.ButtonStyle.danger, custom_id=cid(to, 'y:' + keys[i])))
                         await it.response.send_message('%s on %s? This can log the character out.' % (b['label'], PC if to == ALL else to), view=v, ephemeral=True)
                     else:
                         # a farm is this character's own: never started on a mule
@@ -2842,13 +2872,26 @@ def make_bot(cfg, game):
                     return
                 if not yes:
                     v = discord.ui.View(timeout=None)
-                    v.add_item(discord.ui.Button(label='Yes, switch to DI', style=discord.ButtonStyle.danger, custom_id=cid(name, 'y%d' % i)))
+                    v.add_item(discord.ui.Button(label='Yes, switch to DI', style=discord.ButtonStyle.danger, custom_id=cid(name, 'y:' + keys[i])))
                     await it.response.send_message('%s is farming %s. Stop that and farm Domain Invasion?' % (
                         name, many(f['item']) if pop and f.get('item') else farming(a) or 'something'), view=v, ephemeral=True)
                     return
                 await self.run_commands(it, name, ['aa farm stop', 'wait 3', cmd])
                 return
             await self.run_commands(it, name, [cmd])
+
+        async def shutdown(self, it, name, i, yes):
+            """bridge shutdown: the game does it step by step by itself, with or without this bot."""
+            who = game.who('', time.time()) if name == ALL else name
+            s = game.statuses().get(who) or {}
+            step = s.get('shutdown') if age(s, time.time()) <= FRESH else None
+            if yes:
+                await self.run_commands(it, name, ['bridge shutdown cancel' if step else 'bridge shutdown'])
+                return
+            v = discord.ui.View(timeout=None)
+            v.add_item(discord.ui.Button(label='Cancel the shutdown' if step else 'Yes, shut down', style=discord.ButtonStyle.danger, custom_id=cid(name, 'y:' + keys[i])))
+            await it.response.send_message('🌙 %s is on the way to bed: %s.' % (who, step) if step else
+                                           '%s finishes the fight, warps out, goes to the Mog Garden, and then the game closes. Shut down?' % (who or PC), view=v, ephemeral=True)
 
         async def leave_farm(self, it, name, i, yes, cmd, what):
             """aa warp (the Warp spell, else the Warp Ring) or aa buy stockup: neither ends a farm by itself."""
@@ -2859,7 +2902,7 @@ def make_bot(cfg, game):
             if age(s, now) <= FRESH and (pop or a.get('mode') == 'farm'):
                 if not yes:
                     v = discord.ui.View(timeout=None)
-                    v.add_item(discord.ui.Button(label='Yes, ' + what, style=discord.ButtonStyle.danger, custom_id=cid(name, 'y%d' % i)))
+                    v.add_item(discord.ui.Button(label='Yes, ' + what, style=discord.ButtonStyle.danger, custom_id=cid(name, 'y:' + keys[i])))
                     await it.response.send_message('%s is farming %s. Stop that and %s?' % (
                         name, many(f['item']) if pop and f.get('item') else farming(a) or 'something', what), view=v, ephemeral=True)
                     return
