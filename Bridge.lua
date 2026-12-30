@@ -73,10 +73,11 @@ v1.9.2 (Mark, 12-30: the party beside the bags on the phone too; friends on this
 the bot only.
 v1.9.3 (Mark, 12-30: you in the party list, a Home button instead of Farm status, BAGS and PARTY over
 their columns): the bot only.
+v1.9.4 (Mark, 12-30: red curry, Reraise III and Instant Warp on the card): counted in the status file.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.9.3'
+_addon.version = '1.9.4'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -713,6 +714,8 @@ local function build_status()
         gil = items.gil,
         inventory = items.inventory and string.format('%d/%d', (items.inventory.count or 0), (items.inventory.max or 0)) or nil,
         prism_powder = count_item(items, 4164), silent_oil = count_item(items, 4165),
+        red_curry = count_item(items, 5759) + count_item(items, 5765),   -- v1.9.4: the bun and its +1
+        reraise3 = count_item(items, 6697), instant_warp = count_item(items, 4181),
     }
     local buffs = {}
     for _, b in ipairs(p.buffs or {}) do local r = res.buffs[b]; if r and b ~= 255 then buffs[#buffs + 1] = r.en end end

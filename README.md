@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.9.3**
+Current version: **1.9.4**
 
 ## Install
 
@@ -70,7 +70,7 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags and party. Under each card are buttons: Farm DI, Home, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, Party & buffs, Command… for anything else on the allow list, Gear, Screenshot, New portrait and Update Bridge (gets the newest version if there is one, reloads Bridge and restarts the bot). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons: Farm DI, Home, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, Party & buffs, Command… for anything else on the allow list, Gear, Screenshot, New portrait and Update Bridge (gets the newest version if there is one, reloads Bridge and restarts the bot). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
 **Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm beads`). If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads` do the same. While that farm runs, the card also shows your dragon totals, once an NPC has told you them: ask for your totals while Bridge is loaded. They are kept in `data/dragons_<Character>.txt`, and kills after that talk show as +N.
 

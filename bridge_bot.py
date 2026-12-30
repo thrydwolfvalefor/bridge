@@ -599,10 +599,11 @@ def party_list(s):
 def bags_party(s, cfg):
     """Bags on the left, the party on the right, as a block of 31 letters a line: the phone puts
     fields under each other, but leaves this side by side."""
-    left = [('Space', s.get('inventory')), ('Prism', s.get('prism_powder')), ('Oil', s.get('silent_oil'))]
+    left = [('Inv', s.get('inventory')), ('Prism', s.get('prism_powder')), ('Oil', s.get('silent_oil')),
+            ('Curry', s.get('red_curry')), ('RR III', s.get('reraise3')), ('Warp', s.get('instant_warp'))]
     if cfg['show_gil']:
         left.append(('Gil', '{:,}'.format(int(s.get('gil') or 0))))
-    left = ['%-5s %s' % (k, '-' if v is None else v) for k, v in left]
+    left = ['%-6s %s' % (k, '-' if v is None else v) for k, v in left]
     right = []
     for p in party_list(s):
         n = str(p.get('name'))
