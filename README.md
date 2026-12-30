@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.13.4**
+Current version: **1.14.0**
 
 ## Install
 
@@ -30,7 +30,7 @@ By default only these commands run:
 - `aa …`, `gh …`, `ml …`, `gs …`
 - `lua r|l|u|reload|load|unload <addon>`
 - `wait <seconds>`
-- `bridge update`, `bridge update check`, `bridge status`, `bridge portrait`
+- `bridge update`, `bridge update all`, `bridge update check`, `bridge status`, `bridge portrait`
 - `screenshot png` and `input /tell <name> <message>`
 
 Anything else is refused and recorded in the out file. So is any line with a `;` in it, because Windower would run what follows as a second command.
@@ -67,10 +67,11 @@ The status file holds:
 | `//bridge status` | Writes the status file now. |
 | `//bridge update` | Gets the newest version from this repo and checks each file: its size, that `.lua` files load, and the version. Only then are the files replaced. The old files go to `backups/v<old>/`, and Bridge reloads itself. |
 | `//bridge update check` | Only says whether a newer version is available. |
+| `//bridge update all` | Bridge, AutoAttack, FindAll and GardenHelper: loads the ones that are not loaded, updates the ones GitHub has a newer version of (each with its own update command, so files are checked, the old ones kept, and nothing goes back a version), and adds missing `lua load` lines to `scripts/init.txt` (the file before that is `init.txt.bak-addons`; a line you commented out is left alone). Not during a farm, or while GardenHelper or MuleLogger is working; in a fight it waits for the end of it. |
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons, a row for each category: fighting (Farm DI, Restart farm, Stop AA, Reload AA, Update AA), the character (Inventory, Gear, Party & buffs, Stock Up, Home), garden and mules (GH full, ML smart, ML login), and Bridge and the PC (Command…, Screenshot, New portrait, Update Bridge, which gets the newest version, reloads Bridge and restarts the bot, and Shutdown). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons, a row for each category: fighting (Farm DI, Restart farm, Stop AA, Reload AA), the character (Inventory, Gear, Party & buffs, Stock Up, Home), garden and mules (GH full, ML smart, ML login), and Bridge and the PC (Command…, Screenshot, New portrait, Update Addons and Shutdown). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
 **Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm beads`). If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads` do the same. While that farm runs, the card also shows your dragon totals, once an NPC has told you them: ask for your totals while Bridge is loaded. They are kept in `data/dragons_<Character>.txt`, and kills after that talk show as +N.
 
@@ -82,7 +83,7 @@ The status file holds:
 
 **Inventory** lists everything in the main inventory and the treasure pool: what GardenHelper does with it now, and what Claude advises, with the reason. Choose what to show, pick items, then **Save…**, **Sell**, **Drop**, **Drop when full** (only while farming with 5 or fewer free slots; otherwise its rule stays) or **Send…** (mailed as soon as there is 1; the other button takes any name and number). **Save…** also asks for the bag (`store_bag`) and whether to pull the item out of your other bags (`PullFromBags`); GardenHelper moves things at its `gh org` step, at the end of `gh full`, or at once with **Save and put away now**. **Claude's advice** does what is advised for each picked item. **Undo** takes the last change back, but not items that are gone. It asks again before dropping gear, Rare/Ex items or anything worth keeping. The rules go into GardenHelper's item table, which counts for all your characters; a copy of each day's first state is in `data/item_table_backups/`. The advice comes from `item_notes.txt`, which Claude worked out from NPC prices, recipes (both from the LandSandBoat project, so about right) and NM pop items; it doesn't know auction prices.
 
-**Update AA** sends `aa update`. If a farm is running, it asks first, then stops the farm.
+**Update Addons** sends `bridge update all` and shows what it did, addon by addon. If a farm is running, it asks first, then stops the farm. When Bridge itself was updated, the bot restarts.
 
 The farm's progress is on the card itself. For AutoAttack's full text, use Command… with `aa farm status`. (The old **Farm status** button is still there for your own `buttons` list: `"show": "farm"`.)
 
@@ -129,7 +130,7 @@ The bot photographs the game window itself. If Windows doesn't allow that, it as
 - A tell comes to you as a direct message with a **Reply** button. AutoAttack's own messages are left out.
 - In Command…, `alert <item>` tells you when that item drops into your treasure pool; `alert off <item>` stops it and `alert list` shows the list.
 
-The bottom of the card shows the PC, the Bridge version it runs and the AutoAttack version installed there, each with the newest one on GitHub in parentheses (looked up every 2 minutes, and at once after an update). When they differ, press **Update Bridge** or **Update AA**.
+The bottom of the card shows the PC and how Bridge, AutoAttack, FindAll and GardenHelper are doing there: **Not loaded**, **Outdated** (GitHub has a newer version than the one running) and **Updated**. Bridge asks the addons every 30 seconds, GitHub is looked up every 2 minutes. **Update Addons** loads and updates them all.
 
 ### Who can do what
 

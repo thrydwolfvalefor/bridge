@@ -43,10 +43,10 @@ QUIET = 300         # s without alerts for a character after a command from Disc
 EXIT_SETUP, EXIT_RESTART = 3, 75
 
 # "farm": "di" starts the Domain Invasion farm, "home" warps home,
-# "stockup" buys supplies, "update_aa" gets the newest AutoAttack (all ask first when a farm is running).
+# "stockup" buys supplies (all ask first when a farm is running).
 # {farm} = the last farm AA reported (or the last "aa farm ..." sent from Discord).
 # "show": farm / party / gear answer from the status files without sending anything to the game;
-# screen and portrait take screenshots; update gets the newest Bridge, reloads it and restarts the bot.
+# screen and portrait take screenshots; update loads and updates the addons.
 # "confirm": asks first. "edit": opens the command box with the text filled in.
 # Your own list: "buttons" in bot_config.json (it replaces this one; 24 at most).
 # "not_on": characters whose card doesn't have the button; "only_on": the only ones that do.
@@ -58,7 +58,6 @@ BUTTONS = [
     {'label': 'Restart farm', 'style': 'green', 'commands': ['lua r autoattack', 'wait 8', 'aa farm {farm}'], 'row': 0},
     {'label': 'Stop AA', 'style': 'red', 'commands': ['aa stop'], 'row': 0},
     {'label': 'Reload AA', 'style': 'grey', 'commands': ['lua r autoattack'], 'row': 0},
-    {'label': 'Update AA', 'style': 'grey', 'farm': 'update_aa', 'row': 0},
     # the character
     {'label': 'Inventory', 'style': 'blue', 'show': 'inventory', 'row': 1},
     {'label': 'Gear', 'style': 'blue', 'show': 'gear', 'row': 1},
@@ -73,7 +72,7 @@ BUTTONS = [
     {'label': 'Command…', 'style': 'grey', 'edit': '', 'row': 3},
     {'label': 'Screenshot', 'style': 'grey', 'show': 'screen', 'row': 3},
     {'label': 'New portrait', 'style': 'grey', 'show': 'portrait', 'row': 3},
-    {'label': 'Update Bridge', 'style': 'grey', 'show': 'update', 'row': 3},
+    {'label': 'Update Addons', 'style': 'grey', 'show': 'update', 'row': 3},
     {'label': 'Shutdown', 'style': 'red', 'show': 'shutdown', 'row': 3},
 ]
 DEFAULTS = {
@@ -602,56 +601,78 @@ JOBS = dict(WAR='Warrior', MNK='Monk', WHM='White Mage', BLM='Black Mage', RDM='
             RUN='Rune Fencer')
 
 
-NEWEST = {'v': None, 'aa': None, 'at': 0}   # Bridge's and AutoAttack's versions on GitHub
-AA_FILE = os.path.join(HERE, '..', 'autoattack', 'autoattack.lua')
-AA_HERE = {'of': None, 'v': None}
+# the addons on the card: name, folder and file, repository and branch on GitHub (Bridge.lua: U.list)
+ADDONS = (('Bridge', 'Bridge', 'bridge', 'main'), ('AutoAttack', 'autoattack', 'autoattack', 'main'),
+          ('FindAll', 'findAll', 'findall', 'main'), ('GardenHelper', 'GardenHelper', 'gardenhelper', 'major'))
+ADDON_DIR = os.path.normpath(os.path.join(HERE, '..'))
+NEWEST = {'at': 0}   # the versions on GitHub, by name, and the commits they were read from
+INSTALLED = {}
 
 
 def look_newest():
     """Reads the versions out of the manifests on GitHub: those of the newest commit, because the
-    file on "main" can be 5 minutes old there. The commit is asked for the way git does it, which
+    file on a branch can be 5 minutes old there. The commit is asked for the way git does it, which
     has no hourly limit."""
     def get(url, size):
         r = urllib.request.Request(url, headers={'User-Agent': 'git/2.0 (Bridge bot)', 'Cache-Control': 'no-cache'})
         with urllib.request.urlopen(r, timeout=15) as f:
             return f.read(size).decode('utf-8', 'replace')
-    for key, repo in (('v', 'bridge'), ('aa', 'autoattack')):
+    for name, _, repo, branch in ADDONS:
         repo = 'thrydwolfvalefor/' + repo
         try:
-            m = re.search(r'([0-9a-f]{40}) refs/heads/main\s', get('https://github.com/%s/info/refs?service=git-upload-pack' % repo, 1000000))
+            m = re.search(r'([0-9a-f]{40}) refs/heads/%s\s' % branch, get('https://github.com/%s/info/refs?service=git-upload-pack' % repo, 1000000))
             if not m or NEWEST.get(repo) == m.group(1):
                 continue
             sha = m.group(1)
             m = re.search(r'^version=([\d.]+)', get('https://raw.githubusercontent.com/%s/%s/manifest.txt' % (repo, sha), 4000), re.M)
             if m:
-                NEWEST[key], NEWEST[repo] = m.group(1), sha
+                NEWEST[name], NEWEST[repo] = m.group(1), sha
         except (OSError, ValueError) as e:   # offline: keep the one known
             log.info('version of %s on GitHub: %s', repo, e)
 
 
-def aa_version():
-    """The AutoAttack installed on this PC; its file is only read again when it changed. None = none."""
+def installed(name, folder):
+    """The version of an addon's file on this PC (read again when it changed). None = not there."""
+    p = os.path.join(ADDON_DIR, folder, folder + '.lua')
     try:
-        st = os.stat(AA_FILE)
-        if AA_HERE['of'] != (st.st_mtime, st.st_size):
-            with open(AA_FILE, 'rb') as f:
+        st = os.stat(p)
+        if INSTALLED.get(name, (None,))[0] != (st.st_mtime, st.st_size):
+            with open(p, 'rb') as f:
                 m = re.search(rb"^_addon\.version\s*=\s*['\"]([\d.]+)", f.read(), re.M)
-            AA_HERE.update(of=(st.st_mtime, st.st_size), v=m.group(1).decode() if m else None)
-        return AA_HERE['v']
+            INSTALLED[name] = (st.st_mtime, st.st_size), m.group(1).decode() if m else None
+        return INSTALLED[name][1]
     except OSError:
         return None
 
 
-def foot(s):
-    """'MarksPC · Bridge v1.7.4 (GitHub v1.7.5)', and AutoAttack's on a line of its own."""
-    def ver(what, v, new):
-        return '%s v%s%s' % (what, v, ' (GitHub v%s)' % new if new else '')
-    out, aa = PC, aa_version()
-    if s and s.get('version'):
-        out += ' · ' + ver('Bridge', s['version'], NEWEST['v'])
-    if aa:
-        out += '\n' + ver('AutoAttack', aa, NEWEST['aa'])
-    return out
+def ver_key(v):
+    k = [int(x) for x in re.findall(r'\d+', str(v))]
+    while k and not k[-1]:
+        k.pop()
+    return k
+
+
+def foot(s, on=True):
+    """The PC, then a line each for the addons that are not loaded, outdated and up to date."""
+    run = (s or {}).get('addons') if on else None   # what runs in the game; None = not known (yet)
+    off, old, ok, wait = [], [], [], []
+    for name, folder, _, _ in ADDONS:
+        have, new = installed(name, folder), NEWEST.get(name)
+        if name == 'Bridge' and on and s and s.get('version'):
+            have = s['version']
+        elif not have:
+            off.append(name + ' (not installed)')
+            continue
+        elif run is not None:
+            if name not in run:
+                off.append(name)
+                continue
+            have = run[name] if ver_key(run[name]) else have
+        if not have:
+            continue
+        (wait if not new else old if ver_key(have) < ver_key(new) else ok).append(name)
+    return '\n'.join([PC] + ['%s: %s' % (t, ', '.join(l)) for t, l in (
+        ('🔴 Not loaded', off), ('🟡 Outdated', old), ('🟢 Updated', ok), ('⚪ Not checked yet', wait)) if l])
 
 
 def job_line(s):
@@ -1736,7 +1757,7 @@ def make_bot(cfg, game):
         dead = s.get('status') == 'dead'
         col = 0x747F8D if not on else 0xD83C3E if dead else 0x3BA55D
         e = discord.Embed(colour=col)
-        e.set_footer(text=foot(s))
+        e.set_footer(text=foot(s, on))
         if not s:
             e.description = '**%s**\nNot seen yet, kupo.' % name
             return [e]
@@ -1990,7 +2011,7 @@ def make_bot(cfg, game):
                 if farm and self.state['farms'].get(n) != farm:
                     self.state['farms'][n] = farm
                     save_json(STATE, self.state)
-            here = {s.get('version') for s in st.values() if age(s, now) <= FRESH}, aa_version()
+            here = {s.get('version') for s in st.values() if age(s, now) <= FRESH}, [installed(a, d) for a, d, _, _ in ADDONS]
             if now - NEWEST['at'] > 120 or here != self.versions:   # at once when something was updated here
                 NEWEST['at'], self.versions = now, here
                 self.looking = asyncio.create_task(asyncio.to_thread(look_newest))
@@ -2186,7 +2207,7 @@ def make_bot(cfg, game):
                     elif b.get('farm') == 'stockup':
                         await self.leave_farm(it, name, i, yes, 'aa buy stockup', 'go shopping')
                     elif b.get('farm') == 'update_aa':
-                        await self.leave_farm(it, to, i, yes, 'aa update', 'update AutoAttack')
+                        await self.update_addons(it, seen, i, yes)   # an own list of buttons from before v1.14
                     elif b.get('show') == 'gear':
                         await self.gear(it, name)
                     elif b.get('show') == 'screen':
@@ -2198,7 +2219,7 @@ def make_bot(cfg, game):
                     elif b.get('show') == 'shutdown':
                         await self.shutdown(it, to, i, yes)
                     elif b.get('show') == 'update':
-                        await self.update_bridge(it, seen)
+                        await self.update_addons(it, seen, i, yes)
                     elif 'edit' in b:
                         await it.response.send_modal(CommandBox(self, to, b['edit'], card_of=name))
                     elif b.get('confirm') and not yes:
@@ -2480,41 +2501,70 @@ def make_bot(cfg, game):
             await it.response.edit_message(content='Picture %d. The arrows move the character inside the border, kupo.' % (k['i'] + 1),
                                            attachments=[discord.File(png(pic), 'portrait.png')], view=v)
 
-        async def update_bridge(self, it, name):
+        def farms(self, name):
+            """What it is farming, in words, or None."""
+            now = time.time()
+            s = game.statuses().get(name) or {}
+            f, a = farm_info(s, now), s.get('aa') or {}
+            if age(s, now) > FRESH:
+                return None
+            if f and f['running'] and f['age'] < 90:
+                return many(f['item']) if f.get('item') else farming(a) or 'something'
+            return (farming(a) or 'something') if a.get('mode') == 'farm' else None
+
+        async def update_addons(self, it, name, i, yes):
+            """bridge update all: the game loads, updates and enters them in init.txt by itself; this
+            shows how far it is. A new bridge_bot.py restarts the bot (loop_), after the answer."""
             why = self.offline(name) or ('An update is running already, kupo.' if self.updating else None)
             if why:
                 await it.response.send_message(why, ephemeral=True)
                 return
-            self.updating = True   # the bot waits with its own restart until it has answered
+            farm = self.farms(name)
+            if farm and not yes:
+                v = discord.ui.View(timeout=None)
+                v.add_item(discord.ui.Button(label='Yes, update the addons', style=discord.ButtonStyle.danger, custom_id=cid(name, 'y:' + keys[i])))
+                await it.response.send_message('%s is farming %s. Stop that and update the addons?' % (name, farm), view=v, ephemeral=True)
+                return
+            self.updating = True
             try:
                 await it.response.defer(ephemeral=True, thinking=True)
-                log.info('%s (%s) -> %s: update Bridge', it.user, it.user.id, name)
-                self.watch.quiet[name] = time.time() + QUIET
-                pos, text, end = game.out_size(name), None, time.time() + 60
-                game.send(name, ['bridge update'])
-                while not text and time.time() < end:
+                log.info('%s (%s) -> %s: update addons', it.user, it.user.id, name)
+                self.watch.quiet[name] = time.time() + 300
+                cmd = (['aa farm stop', 'wait 3'] if farm else []) + ['bridge update all']
+                pos, start, shown, step, done = game.out_size(name), time.time(), None, None, None
+                game.send(name, cmd)
+                while done is None and time.time() < start + 720:
                     await asyncio.sleep(1)
-                    for l in game.out_since(name, pos):
-                        m = re.search(r'\[Bridge\] (v([\d.]+) installed|up to date \(v([\d.]+)|update(?: stopped)?: .*)', l)
-                        if not m:
-                            continue
-                        if m.group(2):
-                            text = 'Bridge is now **v%s**, kupo!' % m.group(2)
-                        elif m.group(3):
-                            game.send(name, ['lua r bridge'])
-                            text = 'You have the newest already (**v%s**). I reloaded it, kupo!' % m.group(3)
+                    lines = game.out_since(name, pos)
+                    if not lines and time.time() > start + 60:
+                        game.withdraw(name, cmd)
+                        break
+                    for l in lines:
+                        m = re.search(r' addons done: (.*)', l)
+                        if m:
+                            done = m.group(1)
+                        elif 'REFUSED: bridge update all' in l:
+                            done = 'Bridge in the game is too old for this. Type `//bridge update` there once'
                         else:
-                            await it.edit_original_response(content='The update did not work, kupo:\n```\n%s\n```' % m.group(1)[:1500].replace('`', "'"))
-                            return
-                if not text:
-                    game.withdraw(name, ['bridge update'])
-                    await it.edit_original_response(content='No answer from Bridge, kupo. In the game, try `//lua r bridge`.')
-                    return
+                            m = re.search(r'^[\d: -]+addons: (.*)', l)
+                            step = m.group(1) if m else step
+                    if step and step != shown and done is None:
+                        shown = step
+                        try:
+                            await it.edit_original_response(content='🔧 %s' % step[:1500])
+                        except discord.HTTPException:   # another answer took its place
+                            pass
+                NEWEST['at'] = self.next_cards = 0
+                if done is None:
+                    text = 'No answer from Bridge, kupo. In the game, try `//lua r bridge`.' if not step else 'It never finished, kupo. The last word was: %s' % step
+                else:
+                    text = '🔧 **Addons on %s**\n%s' % (PC, '\n'.join('- ' + first_up(x) for x in done.split(' | ')))
+                    if 'Bridge updated' in done:
+                        text += '\nThe bot restarts now; the card is fresh in about 30 seconds.'
                 try:
-                    await it.edit_original_response(content=text + ' The bot restarts now; the card and its buttons are fresh in about 30 seconds.')
-                except discord.HTTPException:   # another answer took its place
+                    await it.edit_original_response(content=text[:1900])
+                except discord.HTTPException:
                     pass
-                self.restart = True
             finally:
                 self.updating = False
 
@@ -2624,7 +2674,7 @@ def make_bot(cfg, game):
             s = game.statuses().get(name) or {}
             farm = ' '.join([str(self.state['farms'].get(name)), str((s.get('aa') or {}).get('what')), ' '.join(s.get('aa_farm') or [])[:2000]])
             if 'bag' not in s:
-                return None, 'Bridge in the game is older than the bot. Press **Update Bridge** first, kupo.'
+                return None, 'Bridge in the game is older than the bot. Press **Update Addons** first, kupo.'
             return game.inventory(name, s, farm)
 
         async def bag_page(self, it, name, do=None):

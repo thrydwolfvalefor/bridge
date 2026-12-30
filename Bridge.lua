@@ -19,6 +19,8 @@ Claude on your PC). Mark, 12-29: "let's build bridge".
   //bridge update          the newest version from GitHub (github.com/thrydwolfvalefor/bridge),
                            checked file by file, then Bridge reloads itself
   //bridge update check    only says whether a newer version is there
+  //bridge update all      Bridge, AutoAttack, FindAll and GardenHelper: loads what is not loaded, gets
+                           what is newer on GitHub, adds what is missing to scripts/init.txt
   //bridge shutdown         finishes the fight, warps out, goes to the Mog Garden (AutoAttack does
                            both trips), then /shutdown; //bridge shutdown cancel stops that
 
@@ -94,15 +96,18 @@ v1.13.2 (Mark, 12-30: the GitHub version was older than the installed one): the 
 v1.13.3 (Mark, 12-30: "it tried to send a shutdown command before the garden fully loaded"): waits until
 he can act; when the game refuses /shutdown it is sent again after 5 s (was 60 s).
 v1.13.4 (Mark, 12-30: a portrait for each job): a missing one 20 s after a job change; the bot only.
+v1.14.0 (Mark, 12-30: "Not Loaded / Updated / Outdated", "Update Addons, and this button would also load
+them", init.txt): //bridge update all; which addons are loaded goes into the status file.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.13.4'
+_addon.version = '1.14.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
 
 local B = {t_in = 0, t_st = 0, echo = 0}
+local U = {}   -- v1.14.0: the other addons
 local Z = {gen = 0}   -- v1.13.0: the shutdown: step = what it is doing, failed = why it gave up
 -- v1.13.3: the game's answer to a /shutdown just sent (15:05:08 on 12-30, 13 s after the garden:
 -- "You cannot use that command at this time.")
@@ -136,7 +141,7 @@ end
 local ALLOW_DEFAULT = {
     '^aa$', '^aa%s', '^gh%s', '^gh$', '^ml%s', '^ml$', '^gs%s',
     '^lua [rlu] [%w_%-]+$', '^lua reload [%w_%-]+$', '^lua load [%w_%-]+$', '^lua unload [%w_%-]+$',
-    '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge status$',
+    '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge update all$', '^bridge status$',
     '^bridge portrait$', '^bridge portrait files$', '^bridge portrait fast$', '^bridge shutdown$', '^bridge shutdown cancel$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
 }
 local function allow_list()
@@ -674,9 +679,10 @@ windower.register_event('incoming text', function(text)
     visitant_heard(s)
     dr_heard(text or '', s)
     Z.heard(s)
+    if U.heard then U.heard(s) end
     if os.clock() > B.echo then return end
     if s:find('[AA]', 1, true) or s:find('GardenHelper', 1, true) or s:find('MuleLogger', 1, true)
-       or s:find('GearSwap', 1, true) or s:find('Bridge', 1, true) then out('  ' .. s) end
+       or s:find('GearSwap', 1, true) or s:find('Bridge', 1, true) or s:find('findAll', 1, true) then out('  ' .. s) end
 end)
 
 -- JSON (small)
@@ -779,6 +785,7 @@ local function build_status()
     if okm and type(cs) == 'string' and #cs >= 0x66 then S.ml = cs:byte(0x66) end
     S.mog_house = info.mog_house or nil
     S.shutdown, S.shutdown_failed = Z.step, Z.failed
+    S.addons = U.status()
     S.rates = {ep = rate(PTS.ep), cp = rate(PTS.cp), xp = rate(PTS.xp)}   -- v1.3.0
     S.dps = dps_now(p.name)
     S.totals = TOT
@@ -824,6 +831,7 @@ windower.register_event('prerender', function()
         B.t_dps, B.t_last = now + 1, now
     end
     if H.from and now - H.from > (H.started and 16 or 6) then let_go('the pictures took too long') end
+    U.tick(now)
     if now >= B.t_st then B.t_st = now + 5; write_status() end
     if not B.busy and now >= B.t_in then
         B.t_in = now + (H.from and 0.3 or 2)
@@ -924,6 +932,254 @@ function B.update(check_only)
     say(string.format('v%s installed (old files in backups/v%s) -- reloading Bridge.', M.version, _addon.version))
     out('updated to v' .. M.version)
     coroutine.schedule(function() windower.send_command('lua r bridge') end, 1)
+    return true
+end
+
+-- ---------------------------------------------------------------------------
+-- v1.14.0: the other addons -- which are loaded (status file: addons = {name = version}) and
+-- //bridge update all: loads the ones that are not, has each outdated one run its own update
+-- (they check every file, keep the old ones and never go back a version), sees to
+-- scripts/init.txt, and Bridge itself comes last because it reloads.
+-- ---------------------------------------------------------------------------
+U.list = {
+    {name = 'AutoAttack', dir = 'autoattack', repo = 'autoattack', branch = 'main', cmd = 'aa update me'},   -- me: not the whole party
+    {name = 'FindAll', dir = 'findAll', repo = 'findall', branch = 'main', cmd = 'findall update'},
+    {name = 'GardenHelper', dir = 'GardenHelper', repo = 'gardenhelper', branch = 'major', cmd = 'gh update major'},
+}
+U.seen, U.t, U.lines = {}, 0, {}
+-- "lua invoke <addon> dofile <file>" runs this inside the addon; one that is not loaded can't answer.
+-- Bridge asks itself as well: without its own answer the way doesn't work here, and nobody is called missing.
+U.probe_text = [[
+-- Written by Bridge: run inside an addon, says that it is loaded and which version it is.
+local a = type(_addon) == 'table' and _addon or {}
+windower.send_command('bridge here ' .. tostring(a.name):gsub('%s', '') .. ' ' .. tostring(a.version))
+]]
+function U.ask()
+    local p = DIR .. 'probe.lua'
+    if not U.written then
+        local f = io.open(p, 'w')
+        if not f then return end
+        f:write(U.probe_text); f:close()
+        U.written = true
+    end
+    p = p:gsub('\\', '/')
+    windower.send_command('lua invoke "Bridge" dofile "' .. p .. '"')
+    for _, a in ipairs(U.list) do windower.send_command('lua invoke "' .. a.dir .. '" dofile "' .. p .. '"') end
+end
+function U.here(name, v)
+    U.seen[(name or ''):lower()] = {v = v, at = os.clock()}
+end
+-- the second way: Windower's own list, which only goes to its console, so only with the console log on
+function U.console()
+    local p = windower.windower_path .. 'console.log'
+    local f = io.open(p, 'rb')
+    if not f then return false end
+    local from = f:seek('end'); f:close()
+    windower.send_command('lua memory')
+    coroutine.sleep(3)
+    f = io.open(p, 'rb')
+    if not f then return false end
+    f:seek('set', from)
+    local s = f:read('*a') or ''; f:close()
+    local any = false
+    for l in s:gmatch('[^\r\n]+') do
+        local n = l:match('^.->%s+(.-)%s+Memory:') or l:match('^%s*(.-)%s+Memory:')
+        if n then U.here(n); any = true end
+    end
+    return any
+end
+function U.look()
+    local t0 = os.clock()
+    if U.way ~= 'console' then
+        U.ask()
+        coroutine.sleep(4)
+        if U.seen.bridge and U.seen.bridge.at >= t0 then U.way = 'ask'; return true end
+        if U.way == 'ask' then return true end   -- it did work: one slow answer
+    end
+    U.way = U.console() and 'console' or nil
+    return U.way ~= nil
+end
+function U.tick(now)
+    if now < U.t or U.busy and now - U.busy < 900 or U.looking and now - U.looking < 60 then return end
+    U.t, U.looking = now + (U.way == 'console' and 120 or 30), now
+    coroutine.schedule(function() U.look(); U.looking = nil end, 0)   -- never in a pcall: it sleeps
+end
+function U.disk(a)
+    local f = io.open(windower.windower_path .. 'addons/' .. a.dir .. '/' .. a.dir .. '.lua', 'rb')
+    if not f then return nil end
+    local s = f:read('*a'); f:close()
+    return ('\n' .. s):match('\n_addon%.version%s*=%s*[\'"]([%d%.]+)[\'"]')
+end
+-- its version, or nil: not loaded (or not known, when U.way is nil)
+function U.loaded(a, since)
+    local e = U.seen[a.name:lower()]
+    if not e or since and e.at < since or os.clock() - e.at > (U.way == 'console' and 270 or 75) then return nil end
+    return e.v or U.disk(a) or '?'
+end
+function U.status()
+    if not U.way then return nil end
+    local l = {Bridge = _addon.version}
+    for _, a in ipairs(U.list) do l[a.name] = U.loaded(a) end
+    return l
+end
+-- what the addons say while they update; and whether GardenHelper / MuleLogger are at work
+function U.heard(s)
+    if s:match('^%W*GardenHelper') or s:match('^%W*MuleLogger') then
+        table.insert(U.lines, os.clock())
+        if #U.lines > 4 then table.remove(U.lines, 1) end
+    end
+    local l = s:lower()
+    if U.now and not s:find('[Bridge]', 1, true) and l:find('update', 1, true) then
+        for _, x in ipairs({'nothing changed', 'could not', 'cancelled', 'failed', 'refused', 'is busy', 'already up to date'}) do
+            if l:find(x, 1, true) then U.err = s:gsub('^%s+', ''); return end
+        end
+    end
+end
+function U.github(repo, branch)
+    local base = 'https://raw.githubusercontent.com/thrydwolfvalefor/' .. repo .. '/'
+    local refs = http_get('https://github.com/thrydwolfvalefor/' .. repo .. '/info/refs?service=git-upload-pack')
+    local sha = refs and refs:match('(' .. ('%x'):rep(40) .. ') refs/heads/' .. branch .. '%s')
+    local m = http_get(base .. (sha or branch) .. '/manifest.txt')
+    return m and ('\n' .. m):match('\nversion=([%d%.]+)')
+end
+-- until the addon answers (as version v); the game stands still while an addon downloads, so
+-- this counts rounds and not seconds
+function U.wait(a, v, rounds)
+    local t0 = os.clock()
+    for i = 1, rounds do
+        if i % 2 == 1 and U.way == 'ask' then U.ask() end
+        coroutine.sleep(2)
+        if U.way == 'ask' then
+            local h = U.loaded(a, t0)
+            if h and (not v or h == v) then return true end
+        elseif i >= 3 and (not v or U.disk(a) == v) then
+            if v then coroutine.sleep(3) end
+            U.here(a.name)
+            return true
+        end
+        if v and U.err then return false end
+    end
+    return false
+end
+-- scripts/init.txt: a "lua load" line for each that has none; the file before it = init.txt.bak-addons
+function U.init(names)
+    local dir = windower.windower_path .. 'scripts/'
+    local f = io.open(dir .. 'init.txt', 'rb')
+    local s = f and f:read('*a') or ''
+    if f then f:close() end
+    local has, off = {}, {}
+    local function scan(t)
+        for line in t:gmatch('[^\r\n]+') do
+            local l = line:lower():gsub('^%s+', '')
+            local note = l:match('^//') or l:match('^#') or l:match('^%-%-')
+            for part in l:gsub('^[/#%-%s]+', ''):gmatch('[^;]+') do
+                local verb, n = part:match('^%s*lua%s+(%a+)%s+"?([^"%s]+)')
+                if verb == 'l' or verb == 'load' then (note and off or has)[n] = true end
+            end
+        end
+    end
+    scan(s)
+    local g = io.open(dir .. 'autoload/autoload.txt', 'rb')   -- the launcher's own list
+    if g then scan(g:read('*a')); g:close() end
+    local add, left = {}, {}
+    for _, n in ipairs(names) do
+        if not has[n:lower()] then
+            if off[n:lower()] then left[#left + 1] = n else add[#add + 1] = n end
+        end
+    end
+    if #add > 0 then
+        local nl = (s:find('\r\n', 1, true) or not s:find('\n', 1, true)) and '\r\n' or '\n'
+        if s ~= '' then
+            local b = io.open(dir .. 'init.txt.bak-addons', 'wb')
+            if not b then return nil, nil, 'init.txt could not be backed up, so it was left alone' end
+            b:write(s); b:close()
+        end
+        local new = s .. ((s == '' or s:match('\n$')) and '' or nl)
+        for _, n in ipairs(add) do new = new .. 'lua load ' .. n .. nl end
+        local w = io.open(dir .. 'init.txt', 'wb')
+        if not w then return nil, nil, 'init.txt could not be written' end
+        w:write(new); w:close()
+    end
+    return add, left
+end
+function U.farm()
+    if B.aa and B.aa.mode == 'farm' then return true end
+    local p = windower.ffxi.get_player()
+    local f = p and io.open(windower.windower_path .. 'addons/autoattack/data/remote/' .. p.name .. '_farm.txt', 'r')
+    if not f then return false end
+    local l = f:read('*l') or ''; f:close()
+    local y, m, d, H_, M_, S_ = l:match('^(%d+)%-(%d+)%-(%d+) (%d+):(%d+):(%d+) running')
+    return y and math.abs(os.time() - os.time({year = y, month = m, day = d, hour = H_, min = M_, sec = S_})) < 90 or false
+end
+function U.step(s) say('addons: ' .. s); out('addons: ' .. s) end
+function U.go()
+    local done = {}
+    local function note(s) done[#done + 1] = s; U.step(s) end
+    if Z.fighting() then
+        U.step('after this fight')
+        local t0 = os.clock()
+        while Z.fighting() and os.clock() - t0 < 120 do coroutine.sleep(0.3) end
+        if Z.fighting() then return 'still fighting; try again after it' end
+    end
+    U.step('looking which are loaded')
+    local t0 = os.clock()
+    local known = U.look()
+    local names = {'Bridge'}
+    for _, a in ipairs(U.list) do
+        local have = U.disk(a)
+        if not have then note(a.name .. ' is not installed')
+        else
+            names[#names + 1] = a.dir
+            U.now, U.err = a, nil
+            local v, ok = known and U.loaded(a, t0) or nil, true
+            local what = 'v' .. have
+            if not v then
+                windower.send_command('lua load ' .. a.dir)
+                ok = U.wait(a, nil, 12)
+                what = what .. (known and ' loaded' or '')
+            elseif v ~= have and v ~= '?' then   -- newer files than the ones it runs
+                windower.send_command('lua r ' .. a.dir)
+                ok = U.wait(a, have, 12)
+                what = what .. ' reloaded'
+            end
+            if not ok then note(a.name .. ' did not load')
+            else
+                local new = U.github(a.repo, a.branch)
+                if not new then note(a.name .. ' ' .. what .. '; GitHub could not be read')
+                elseif vcmp(have, new) >= 0 then note(a.name .. ' ' .. what .. (what == 'v' .. have and ' is up to date' or ''))
+                else
+                    U.step(a.name .. ' v' .. have .. ' -> v' .. new .. '...')
+                    U.err = nil
+                    windower.send_command(a.cmd)
+                    if U.wait(a, new, 45) then note(a.name .. ' updated: v' .. have .. ' -> v' .. new)
+                    elseif U.err and U.err:lower():find('already up to date', 1, true) then note(a.name .. ' v' .. have .. ': GitHub still hands out the old files, try again in 5 minutes')
+                    else note(a.name .. ' is still v' .. have .. ': ' .. (U.err or 'it gave no answer')) end
+                end
+            end
+        end
+    end
+    local add, left, e = U.init(names)
+    if e then note(e)
+    elseif #add > 0 then note('init.txt: added ' .. table.concat(add, ', ')) end
+    if left and #left > 0 then note('init.txt: left alone, switched off there: ' .. table.concat(left, ', ')) end
+    local new = U.github('bridge', 'main')
+    if not new then note('Bridge v' .. _addon.version .. '; GitHub could not be read')
+    elseif vcmp(_addon.version, new) >= 0 then note('Bridge v' .. _addon.version .. ' is up to date')
+    elseif B.update() then note('Bridge updated: v' .. _addon.version .. ' -> v' .. new)
+    else note('Bridge is still v' .. _addon.version .. ': the update did not work') end
+    out('addons done: ' .. table.concat(done, ' | '))
+end
+function U.run()
+    local why = not me_name() and 'nobody is logged in' or (U.busy and os.clock() - U.busy < 900 and 'already at it') or (Z.step and 'the shutdown is on its way')
+        or (B.shooting and 'a portrait is being taken') or (U.farm() and 'a farm is running, stop it first')
+        or (#U.lines >= 4 and os.clock() - U.lines[1] < 60 and 'GardenHelper or MuleLogger is at work, try again when they are done')
+    if why then say('addons: not now (' .. why .. ')'); out('addons done: not now, ' .. why); return end
+    U.busy = os.clock()   -- a time, so an error can't block it for good
+    coroutine.schedule(function()
+        local e = U.go()
+        U.busy, U.now, U.t = nil, nil, 0
+        if e then say('addons: ' .. e); out('addons done: ' .. e) end
+    end, 0)
 end
 
 -- ---------------------------------------------------------------------------
@@ -1075,9 +1331,11 @@ function B.shutdown(cancel)
     end, 0)
 end
 
-windower.register_event('addon command', function(cmd, arg)
+windower.register_event('addon command', function(cmd, arg, arg2)
     cmd = (cmd or ''):lower()
-    if cmd == 'update' then
+    if cmd == 'here' then U.here(arg, arg2)   -- an addon's answer to U.ask
+    elseif cmd == 'update' and (arg or ''):lower() == 'all' then U.run()
+    elseif cmd == 'update' then
         B.update((arg or ''):lower() == 'check')
     elseif cmd == 'portrait' then
         B.portrait((arg or ''):lower() == 'files', (arg or ''):lower() == 'fast')
