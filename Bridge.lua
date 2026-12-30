@@ -89,10 +89,11 @@ v1.12.1 (Mark, 12-30: which bag for Save, and PullFromBags): the bot only.
 v1.12.2 (Mark, 12-30: Bridge on a friend's PC): the bot's setup asks who plays there.
 v1.13.0 (Mark, 12-30: "a button 'Shutdown' that finishes current fight, warps out, takes you to your
 mog garden, then does a shutdown"): //bridge shutdown, //bridge shutdown cancel.
+v1.13.1 (Mark, 12-30: AutoAttack's version at the bottom of the card): the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.13.0'
+_addon.version = '1.13.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

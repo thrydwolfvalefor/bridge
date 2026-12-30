@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.13.0**
+Current version: **1.13.1**
 
 ## Install
 
@@ -129,7 +129,7 @@ The bot photographs the game window itself. If Windows doesn't allow that, it as
 - A tell comes to you as a direct message with a **Reply** button. AutoAttack's own messages are left out.
 - In Command…, `alert <item>` tells you when that item drops into your treasure pool; `alert off <item>` stops it and `alert list` shows the list.
 
-The bottom line of the card shows the PC, the Bridge version it runs and, in parentheses, the newest one on GitHub (looked up every 5 minutes). When they differ, press **Update Bridge**.
+The bottom of the card shows the PC, the Bridge version it runs and the AutoAttack version installed there, each with the newest one on GitHub in parentheses (looked up every 5 minutes). When they differ, press **Update Bridge** or **Update AA**.
 
 ### Who can do what
 

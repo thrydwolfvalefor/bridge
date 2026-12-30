@@ -602,29 +602,47 @@ JOBS = dict(WAR='Warrior', MNK='Monk', WHM='White Mage', BLM='Black Mage', RDM='
             RUN='Rune Fencer')
 
 
-NEWEST = {'v': None, 'at': 0}   # Bridge's version on GitHub
+NEWEST = {'v': None, 'aa': None, 'at': 0}   # Bridge's and AutoAttack's versions on GitHub
+AA_FILE = os.path.join(HERE, '..', 'autoattack', 'autoattack.lua')
+AA_HERE = {'of': None, 'v': None}
 
 
 def look_newest():
-    """Reads the version out of the manifest on GitHub."""
+    """Reads the versions out of the manifests on GitHub."""
+    for key, repo in (('v', 'bridge'), ('aa', 'autoattack')):
+        try:
+            r = urllib.request.Request('https://raw.githubusercontent.com/thrydwolfvalefor/%s/main/manifest.txt?t=%d' % (repo, time.time()),
+                                       headers={'User-Agent': 'Bridge bot', 'Cache-Control': 'no-cache'})
+            with urllib.request.urlopen(r, timeout=15) as f:
+                m = re.search(r'^version=([\d.]+)', f.read(4000).decode('utf-8', 'replace'), re.M)
+            if m:
+                NEWEST[key] = m.group(1)
+        except (OSError, ValueError) as e:   # offline: keep the one known
+            log.info('version of %s on GitHub: %s', repo, e)
+
+
+def aa_version():
+    """The AutoAttack installed on this PC; its file is only read again when it changed. None = none."""
     try:
-        r = urllib.request.Request('https://raw.githubusercontent.com/thrydwolfvalefor/bridge/main/manifest.txt?t=%d' % time.time(),
-                                   headers={'User-Agent': 'Bridge bot', 'Cache-Control': 'no-cache'})
-        with urllib.request.urlopen(r, timeout=15) as f:
-            m = re.search(r'^version=([\d.]+)', f.read(4000).decode('utf-8', 'replace'), re.M)
-        if m:
-            NEWEST['v'] = m.group(1)
-    except (OSError, ValueError) as e:   # offline: keep the one known
-        log.info('version on GitHub: %s', e)
+        st = os.stat(AA_FILE)
+        if AA_HERE['of'] != (st.st_mtime, st.st_size):
+            with open(AA_FILE, 'rb') as f:
+                m = re.search(rb"^_addon\.version\s*=\s*['\"]([\d.]+)", f.read(), re.M)
+            AA_HERE.update(of=(st.st_mtime, st.st_size), v=m.group(1).decode() if m else None)
+        return AA_HERE['v']
+    except OSError:
+        return None
 
 
 def foot(s):
-    """'MarksPC · Bridge v1.7.4 (GitHub v1.7.5)'"""
-    out = PC
+    """'MarksPC · Bridge v1.7.4 (GitHub v1.7.5)', and AutoAttack's on a line of its own."""
+    def ver(what, v, new):
+        return '%s v%s%s' % (what, v, ' (GitHub v%s)' % new if new else '')
+    out, aa = PC, aa_version()
     if s and s.get('version'):
-        out += ' · Bridge v' + s['version']
-        if NEWEST['v']:
-            out += ' (GitHub v%s)' % NEWEST['v']
+        out += ' · ' + ver('Bridge', s['version'], NEWEST['v'])
+    if aa:
+        out += '\n' + ver('AutoAttack', aa, NEWEST['aa'])
     return out
 
 
