@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.4.0**
+Current version: **1.5.0**
 
 ## Install
 
@@ -50,6 +50,7 @@ The status file holds:
 - `rates`: EP, CP and XP an hour, worked out as PointWatch does (the last 10 minutes);
 - `dps`: party DPS, yours, and each member's, by Scoreboard's damage rules but over the last 10 minutes of fighting, so it differs from Scoreboard's number since its last reset;
 - `aa`: what AutoAttack started (aa fight, pull, assist, or a farm), and `idle`: seconds since you were last in combat;
+- `totals`: kills, EP, CP, XP and deaths since Bridge loaded;
 - `visitant_end`: when your time in Abyssea runs out (Unix time), while you have Visitant status;
 - party: name, HP%, MP% and TP;
 - `aa_farm`: AutoAttack's farm status. AutoAttack v9.14 and later write it to `autoattack/data/remote/<Character>_farm.txt`.
@@ -65,9 +66,9 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target, bags, party and buffs. Under each card are buttons: Farm DI, Farm status, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, and Command… for anything else on the allow list. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags and party. Under each card are buttons: Farm DI, Farm status, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, Party & buffs, and Command… for anything else on the allow list. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
-**Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm di`), or your own route called `beads1` if AutoAttack has one. If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads1` do the same.
+**Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm beads`). If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads` do the same. The card and Farm status show how many of each dragon you were ever rewarded for, counted from the chat logs in `Windower/logs` (the Logger addon writes them).
 
 **Farm status** shows the farm, how many you have, the loop's progress, the current step and the next three, the pop items still needed, and when the next loop starts. It reads AutoAttack's status file (at most about 30 s old) and sends nothing to the game. For AutoAttack's full text, use Command… with `aa farm status`.
 
@@ -116,6 +117,8 @@ In `data/bot_config.json` (restart the bot after a change):
 | `owner_allowed` | `false`: the bot's owner can't press buttons and gets no alerts here. |
 | `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |
 | `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. |
+| `summary` | When to send the morning summary, by this PC's clock (`"08:00"`; `""` for none). It covers the last 12 hours: kills, EP, CP, dragons, farmed items and deaths. |
+| `log_folders` | More folders with Windower chat logs to count dragons from, for example another PC's synced logs. |
 | `show_gil` | `true` shows gil on the cards. |
 | `card_seconds` | How often cards are refreshed (10 at least). |
 | `buttons` | Your own buttons, in the format of `BUTTONS` in `bridge_bot.py`. |

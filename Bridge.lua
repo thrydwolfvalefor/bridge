@@ -35,10 +35,12 @@ v1.3.1 (Mark, 12-29: "abyssea time remaining, add that also"): visitant_end in t
 v1.4.0 (Mark, 12-30: "Walking / Fighting / Resting / etc.", a Farm DI button): activity in the
 status file (walking is worked out from your position), and for aa farm beads the beads, the
 dragons, beads an hour and AA's last word on it.
+v1.5.0 (Mark, 12-30: morning summary): totals (kills, EP, CP, XP, deaths since Bridge loaded),
+and away = true for party members in another zone.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.4.0'
+_addon.version = '1.5.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -144,15 +146,25 @@ end
 -- minutes / the age of the oldest of it (0 until that is 29 s)
 -- ---------------------------------------------------------------------------
 local PTS = {ep = {}, cp = {}, xp = {}}
+local TOT = {sid = os.time(), kills = 0, ep = 0, cp = 0, xp = 0, deaths = 0}   -- v1.5.0
+local DEFEAT = {[6] = true, [20] = true, [97] = true, [113] = true, [406] = true, [605] = true, [646] = true}
+local HIT = {}   -- [mob id] = when we last damaged it
 local PT_MSG = {[809] = 'ep', [810] = 'ep', [718] = 'cp', [735] = 'cp', [8] = 'xp', [105] = 'xp'}
 local function u16(d, o) local a, b = d:byte(o + 1, o + 2); return a + b * 256 end
 local function u32(d, o) return u16(d, o) + u16(d, o + 2) * 65536 end
 windower.register_event('incoming chunk', function(id, data)
     if (id ~= 0x02D and id ~= 0x029) or #data < 0x1A then return end
-    local k = PT_MSG[u16(data, 0x18) % 32768]
+    local msg = u16(data, 0x18) % 32768
+    if id == 0x029 and DEFEAT[msg] then
+        local mob = u32(data, 0x08)
+        if HIT[mob] then HIT[mob] = nil; TOT.kills = TOT.kills + 1 end
+        return
+    end
+    local k = PT_MSG[msg]
     if not k then return end
-    local l = PTS[k]
-    l[#l + 1] = {os.clock(), u32(data, id == 0x02D and 0x10 or 0x0C)}
+    local l, v = PTS[k], u32(data, id == 0x02D and 0x10 or 0x0C)
+    l[#l + 1] = {os.clock(), v}
+    TOT[k] = TOT[k] + v
 end)
 local function rate(l)
     local now, sum = os.clock(), 0
@@ -184,6 +196,7 @@ local function bucket()
         b = {m = m, secs = 0, dmg = {}}
         D.b[#D.b + 1] = b
         while D.b[1].m <= m - 10 do table.remove(D.b, 1) end
+        for i, t in pairs(HIT) do if os.clock() - t > 600 then HIT[i] = nil end end
     end
     return b
 end
@@ -194,6 +207,9 @@ end
 local function dps_tick(dt)   -- every second: who is ours, and the fight clock
     local p = windower.ffxi.get_player()
     if not p then D.fight = false; return end
+    local dead = p.status == 2 or p.status == 3
+    if dead and not D.dead then TOT.deaths = TOT.deaths + 1 end
+    D.dead = dead
     local ally = {}
     for _, m in pairs(windower.ffxi.get_party() or {}) do
         if type(m) == 'table' and m.mob and m.mob.id then
@@ -223,6 +239,7 @@ windower.register_event('action', function(act)
         if (who and not own) or (own and not who) then
             for _, a in pairs(t.actions or {}) do
                 if who then
+                    if LOSES[a.message] or WS_DRAIN[a.message] then HIT[t.id] = os.clock() end
                     local n = a.param or 0
                     if LOSES[a.message] or (act.category == 3 and WS_DRAIN[a.message]) then hit(who, n)
                     elseif GAINS[a.message] then hit(who, -n) end
@@ -423,11 +440,13 @@ local function build_status()
     local pt = windower.ffxi.get_party() or {}
     for _, k in ipairs({'p1', 'p2', 'p3', 'p4', 'p5'}) do
         local m = pt[k]
-        if type(m) == 'table' and m.name then party[#party + 1] = {name = m.name, hpp = m.hpp, mpp = m.mpp, tp = m.tp} end
+        if type(m) == 'table' and m.name then party[#party + 1] = {name = m.name, hpp = m.hpp, mpp = m.mpp, tp = m.tp,
+            away = m.zone and info.zone and m.zone ~= info.zone and true or nil} end
     end
     S.party = party
     S.rates = {ep = rate(PTS.ep), cp = rate(PTS.cp), xp = rate(PTS.xp)}   -- v1.3.0
     S.dps = dps_now(p.name)
+    S.totals = TOT
     S.aa = B.aa
     S.visitant_end = visitant_end(p)   -- v1.3.1
     S.idle = os.time() - D.idle
@@ -452,6 +471,8 @@ end
 -- v1.3.0: another character's numbers are not this one's
 windower.register_event('logout', function()
     PTS.ep, PTS.cp, PTS.xp, D.b, D.fight, B.aa = {}, {}, {}, {}, false, nil
+    TOT = {sid = os.time(), kills = 0, ep = 0, cp = 0, xp = 0, deaths = 0}
+    HIT, D.dead = {}, nil
     V.timer, V.ends, V.disk, V.look = nil, nil, nil, nil
     D.idle = os.time()
 end)
