@@ -55,10 +55,11 @@ v1.7.0 (Mark, 12-30: large name, job and activity lines at the top of the card):
 mog_house, and trust = true for Trusts in the status file.
 v1.7.1 (Mark, 12-30: "trim out the background ... head and shoulders"): the bot only.
 v1.7.2 (Mark, 12-30: no gaps between the top lines): the bot only.
+v1.7.3 (Mark, 12-30: a more magical symbol for MP): the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.7.2'
+_addon.version = '1.7.3'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

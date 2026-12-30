@@ -1191,7 +1191,7 @@ def make_bot(cfg, game):
                 d.append('🌀 Abyssea: **%d min** left (until <t:%d:t>)' % (left // 60, s['visitant_end']))
             v = '❤️ %s%%' % s.get('hpp')
             if s.get('max_mp'):
-                v += '  💧 %s%%' % s.get('mpp')
+                v += '  🔮 %s%%' % s.get('mpp')
             d.append(v + '  ⚡ %s TP' % s.get('tp'))
             t = s.get('target')
             if t and act == 'fighting' and t.get('name') != name:
@@ -1820,7 +1820,7 @@ def make_bot(cfg, game):
             s = game.statuses().get(name) or {}
             e = discord.Embed(title='%s - party & buffs' % name, colour=0x3BA55D)
             rows = ['**%s** %s' % (p.get('name'), '(another zone)' if p.get('away') else '💀' if not p.get('hpp') else
-                                   '❤️ %s%%  💧 %s%%  ⚡ %s' % (p['hpp'], p.get('mpp'), p.get('tp'))) for p in s.get('party') or []]
+                                   '❤️ %s%%  🔮 %s%%  ⚡ %s' % (p['hpp'], p.get('mpp'), p.get('tp'))) for p in s.get('party') or []]
             e.add_field(name='Party', value=cut('\n'.join(rows) or 'Nobody else.', 1000), inline=False)
             b = Counter(map(str, s.get('buffs') or []))
             e.add_field(name='Buffs', value=cut(', '.join(k if n == 1 else '%s x%d' % (k, n) for k, n in b.items()) or 'None.', 1000), inline=False)
