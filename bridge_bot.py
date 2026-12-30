@@ -985,6 +985,72 @@ def person(im, at):
     return out, [float(v) for v in f]
 
 
+class Face:
+    """Finds a face and how straight it looks at the camera: YuNet (MIT, 230 KB), run on this PC."""
+    URL = 'https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx'
+    SHA = '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4'
+    run = None
+
+    @classmethod
+    def ready(cls):
+        """After Cutter.ready, which installs what both need."""
+        if cls.run:
+            return None
+        try:
+            path = os.path.join(DATA, 'yunet.onnx')
+            if not os.path.isfile(path):
+                with urllib.request.urlopen(cls.URL, timeout=60) as r:
+                    body = r.read()
+                if hashlib.sha256(body).hexdigest() != cls.SHA:
+                    return 'the downloaded model is not the right file'
+                with open(path + '.tmp', 'wb') as f:
+                    f.write(body)
+                os.replace(path + '.tmp', path)
+            import onnxruntime
+            o = onnxruntime.SessionOptions()
+            o.intra_op_num_threads = 2
+            o.enable_cpu_mem_arena = False
+            cls.run = onnxruntime.InferenceSession(path, o, providers=['CPUExecutionProvider'])
+        except Exception as e:
+            log.warning('face finder: %s: %s', type(e).__name__, e)
+            return '%s: %s' % (type(e).__name__, str(e)[:200])
+
+    @classmethod
+    def front(cls, r):
+        """0 (no face) to 1 (a clear face, straight on) for one picture of prepare()."""
+        import numpy as np
+        from PIL import Image
+        x, y, z = r['frame']
+        im = cutout(r['im'].convert('RGB'), x, y - z * .1, z * 1.2, 400)
+        im = relight(im, light_curve(im))
+        big = Image.new('RGB', (640, 640))
+        big.paste(im, (120, 120))
+        a = np.asarray(big, dtype=np.float32)[:, :, ::-1].transpose(2, 0, 1)[None]
+        names = [o.name for o in cls.run.get_outputs()]
+        got = dict(zip(names, cls.run.run(None, {cls.run.get_inputs()[0].name: np.ascontiguousarray(a)})))
+        best = 0
+        for s in (8, 16, 32):
+            p = np.sqrt(np.clip(got['cls_%d' % s][0, :, 0], 0, 1) * np.clip(got['obj_%d' % s][0, :, 0], 0, 1))
+            i = int(p.argmax())
+            if p[i] < .5:
+                continue
+            k = got['kps_%d' % s][0, i].reshape(5, 2)   # eyes, nose, corners of the mouth
+            eyes = abs(k[1, 0] - k[0, 0])
+            off = abs(k[2, 0] - (k[0, 0] + k[1, 0]) / 2) / max(eyes, 1e-3)   # the nose, off the middle
+            best = max(best, float(p[i]) * max(0, 1 - off))
+        return best
+
+
+def pick_front(pics):
+    """The picture that faces us. pics: {turn: a picture of prepare()}, turn 2 = half way round.
+    Without a face (a helmet): turn 2, since the game's camera starts behind the character."""
+    s = {i: Face.front(r) if Face.run else 0 for i, r in pics.items()}
+    i = max(s, key=lambda k: s[k])
+    if s[i] >= .4:
+        return i, 'face %d%%' % round(100 * s[i])
+    return (2, 'no face seen, took the one half way round') if 2 in pics else (None, 'no face seen')
+
+
 def prepare(pics):
     """For each picture: the plain one, the cut-out one (or None) and the head-and-shoulders frame."""
     res = []
@@ -1398,7 +1464,7 @@ def make_bot(cfg, game):
     def cut(s, n):
         return s if len(s) <= n else s[:n - 1] + '…'
 
-    def card(name, s, now, pic=False, other=None):
+    def card(name, s, now, pic=False):
         """The embeds of a card. A picture in the corner narrows every line of its embed, so with a
         portrait the name lines get an embed of their own and the rest keeps the full width."""
         s = s or {}
@@ -1436,7 +1502,7 @@ def make_bot(cfg, game):
             if t and act == 'fighting' and t.get('name') != name:
                 d.append('🎯 %s, %s%%' % (t.get('name'), t.get('hpp')))
         else:
-            d = ['🔁 **%s** is on: commands go there' % other] if other else []
+            d = []
         if on and pace(s):
             d.append(pace(s))
         e.description = '\n'.join(top + d + ['Updated <t:%d:R>' % int(s.get('updated') or 0)])
@@ -1505,6 +1571,7 @@ def make_bot(cfg, game):
             self.ledger, self.next_save = Ledger(self.state), 0
             self.restart = self.updating = False
             self.up, self.picks, self.tries, self.camera = {}, {}, {}, asyncio.Lock()
+            self.on, self.ticked, self.shoot, self.last_on, self.fails = {}, False, set(), None, {}
             self.mtime = os.path.getmtime(__file__)
             self.exit_code = 0
 
@@ -1596,10 +1663,22 @@ def make_bot(cfg, game):
                 return
             if self.state.get('channel') != self.chan.id:
                 self.state['channel'], self.state['cards'] = self.chan.id, {}
-            for n in cfg['characters']:
-                await self.show(n, n, st.get(n), now)
-            # one more card for whoever else is on (a mule during //ml smart)
+            # the first card is this PC's: whoever is logged in. Between two characters it stays with
+            # the last one for a few minutes, then goes back to your main character.
+            main = cfg['characters'][0] if cfg['characters'] else None
             others = [s for n, s in st.items() if n not in cfg['characters'] and age(s, now) <= FRESH]
+            for n in cfg['characters']:
+                top = n
+                if n == main and (n not in st or age(st[n], now) > FRESH):
+                    if others:
+                        top = max(others, key=lambda x: x['updated'])['name']
+                    elif self.last_on in st and self.last_on not in cfg['characters'] and age(st[self.last_on], now) <= 300:
+                        top = self.last_on
+                    others = [s for s in others if s['name'] != top]
+                if n == main:
+                    self.last_on = top
+                await self.show(n, top, st.get(top), now)
+            # a second game window on this PC
             if others:
                 s = max(others, key=lambda x: x['updated'])
                 await self.show('*', s['name'], s, now)
@@ -1635,10 +1714,10 @@ def make_bot(cfg, game):
         async def show(self, slot, name, s, now):
             pic = self.pic(name, s)
             stamp = (pic, os.path.getmtime(pic)) if pic else None
-            e = card(name, s, now, bool(pic), game.who(name, now) if slot != '*' else None)
+            e = card(name, s, now, bool(pic))
             d = [x.to_dict() for x in e], stamp
             # the picture goes up only when it is new; an edit without it keeps the one there
-            files = {} if self.up.get(slot) == stamp else {'attachments': [discord.File(pic, 'portrait.png')] if pic else []}
+            files = {} if slot in self.up and self.up[slot] == stamp else {'attachments': [discord.File(pic, 'portrait.png')] if pic else []}
             mid = self.state['cards'].get(slot)
             if mid and self.shown.get(slot) == d:
                 return
@@ -1709,6 +1788,9 @@ def make_bot(cfg, game):
                         await it.response.send_message('That button is from an older version.', ephemeral=True)
                         return
                     b = buttons[i]
+                    if (b.get('farm') or any('{farm}' in c for c in b.get('commands', ()))) and cfg['characters'] and name not in cfg['characters']:
+                        await it.response.send_message('%s is not one of your farmers, kupo. If you mean it, type it in Command….' % name, ephemeral=True)
+                        return
                     if b.get('show') == 'farm':
                         await self.farm_status(it, name)
                     elif b.get('show') == 'party':
@@ -1787,15 +1869,19 @@ def make_bot(cfg, game):
                 log.info('window picture of %s: %s', name, why)
             return im, why
 
-        async def turns(self, name):
-            """bridge portrait: Bridge turns the character and says when; four window pictures."""
+        async def turns(self, name, fast=False):
+            """bridge portrait: Bridge turns the character and says when; four window pictures.
+            fast: quicker, half way round first, and what there is when it is cut short: {turn: picture}."""
+            cmd = 'bridge portrait fast' if fast else 'bridge portrait'
             async with self.camera:
                 pos, pics, end = game.out_size(name), {}, time.time() + 30
-                game.send(name, ['bridge portrait'])
+                game.send(name, [cmd])
                 while time.time() < end:
-                    await asyncio.sleep(0.25)
+                    await asyncio.sleep(0.1 if fast else 0.25)
                     text = '\n'.join(game.out_since(name, pos))
                     m = re.search(r'portrait: (?:not now|stopped) ?\((.*)\)', text)
+                    if m and fast and pics:
+                        return {i - 1: p for i, p in pics.items()}, None
                     if m:
                         return [], m.group(1)
                     for i in map(int, re.findall(r'portrait: shot (\d)', text)):
@@ -1803,12 +1889,14 @@ def make_bot(cfg, game):
                             pics[i], why = await self.window(name)
                             if not pics[i]:
                                 return [], why
+                    if 'portrait: done' in text and fast:
+                        return {i - 1: p for i, p in pics.items()}, None if pics else 'a picture was missed'
                     if 'portrait: done' in text:
                         pics = [pics[i] for i in sorted(pics)]
                         if len(pics) == 4 and len({p.size for p in pics}) == 1:
                             return pics, None
                         return [], 'a picture was missed'
-                game.withdraw(name, ['bridge portrait'])
+                game.withdraw(name, [cmd])
                 return [], 'Bridge did not answer'
 
         async def portraits(self, name):
@@ -1823,47 +1911,88 @@ def make_bot(cfg, game):
             await asyncio.to_thread(Cutter.ready)
             return await asyncio.to_thread(prepare, pics), None
 
-        def keep_portrait(self, name, pic):
+        def keep_portrait(self, name, pic, job=None):
             s = game.statuses().get(name) or {}
-            job = re.match(r'[A-Z]+', str(s.get('job') or ''))
+            job = re.match(r'[A-Z]+', job or str(s.get('job') or ''))
             os.makedirs(PORTRAITS, exist_ok=True)
             pic.save(os.path.join(PORTRAITS, name + ('_' + job.group(0) if job else '') + '.png'))
             self.next_cards = 0
 
         def maybe_portrait(self, st, now):
+            """Anyone on this PC without a portrait (for this job) gets one by itself, best right after
+            the login: the character stands still, the camera is behind it and nothing runs yet."""
+            first = not self.ticked
+            self.ticked = True
+            for n, s in st.items():
+                if age(s, now) > FRESH or not s.get('pos'):
+                    continue
+                o = self.on.get(n)
+                if not o or s['updated'] - o['seen'] > 20:   # just logged in (unless the bot has just started)
+                    o = self.on[n] = {'from': 0 if first else now, 'pos': None, 'still': now}
+                    self.tries.pop(n, None)
+                o['seen'] = s['updated']
+                if s['pos'] != o['pos'] or s.get('activity') != 'standing':
+                    o['pos'], o['still'] = s['pos'], now
             if not cfg['auto_portrait'] or not PIL_OK or self.camera.locked():
                 return
-            for n in cfg['characters']:
-                s = st.get(n)
-                job = re.match(r'[A-Z]+', str((s or {}).get('job') or ''))
-                if n not in self.state.get('frame', {}) or not s or not job or age(s, now) > FRESH or s.get('activity') != 'standing' or s.get('idle', 0) < 60 or (s.get('aa') or {}).get('mode'):
+            for n, s in st.items():
+                o = self.on.get(n)
+                job = re.match(r'[A-Z]+', str(s.get('job') or ''))
+                if not o or not job or age(s, now) > 12 or s.get('activity') != 'standing' or (s.get('aa') or {}).get('mode'):
                     continue
                 f = farm_info(s, now)
                 if f and f['running'] and f['age'] < 90 or os.path.isfile(os.path.join(PORTRAITS, '%s_%s.png' % (n, job.group(0)))):
                     continue
-                k = (n, job.group(0))
-                tried, last = self.tries.get(k, (0, 0))
-                if tried >= 3 or now - last < 900:
+                own = os.path.isfile(os.path.join(PORTRAITS, n + '.png'))   # his own picture
+                if own:
                     continue
-                self.tries[k] = (tried + 1, now)
-
-                async def go(n=n):
-                    try:
-                        pics, why = await self.portraits(n)
-                        if pics:   # framed the way you did the last one
-                            c = self.state['frame'][n]
-                            r = pics[c['i']]
-                            x, y, z = r['frame']
-                            back, edge = c.get('back', 'game' if c.get('bg') else 'crystal'), c.get('edge', 'gold')
-                            if r['sure'] and (r['cut'] or back == 'game'):
-                                self.keep_portrait(n, finish(r, [x + c['dx'] * z, y + c['dy'] * z, c['z'] * z], back, edge, light=c.get('light', 0)))
-                            else:
-                                why = 'not made out'
-                        log.info('portrait of %s: %s', n, why or 'taken')
-                    except Exception:
-                        log.exception('portrait')
-                self.shoot = asyncio.create_task(go())
+                here = now - o['from']
+                if not (5 <= here <= 25 or now - o['still'] >= 60 and s.get('idle', 0) >= 60):
+                    continue
+                tried, last = self.tries.get(n, (0, 0))
+                bad = self.fails.get((n, job.group(0)), 0)   # pictures that could not be used
+                if tried >= 4 or bad >= 6 or now - last < (12 if here <= 25 else 300):
+                    continue
+                self.tries[n] = (tried + 1, now)
+                t = asyncio.create_task(self.auto_portrait(n, job.group(0), bad >= 2))
+                self.shoot.add(t)
+                t.add_done_callback(self.shoot.discard)
                 return
+
+        async def auto_portrait(self, n, job, lenient):
+            """Four quick pictures, the one with the face, your last background and border, saved."""
+            try:
+                im, why = await self.window(n)   # minimized: don't turn him for nothing
+                pics, why = await self.turns(n, True) if im else (None, why)
+                if pics:
+                    look = self.state.get('frame', {}).get(n) or {}
+                    last = self.state.get('look') or next((c for c in self.state.get('frame', {}).values() if 'back' in c), {})
+
+                    def work():
+                        Cutter.ready()
+                        Face.ready()
+                        keys = sorted(pics)
+                        res = dict(zip(keys, prepare([pics[k] for k in keys])))
+                        i, how = pick_front(res)
+                        if i is None:
+                            return None, how
+                        r = res[i]
+                        x, y, z = r['frame']
+                        # framed the way you did the last one
+                        f = [x + look.get('dx', 0) * z, y + look.get('dy', 0) * z, look.get('z', 1) * z]
+                        back = look.get('back') or ('game' if look.get('bg') else last.get('back', 'crystal'))
+                        if not r['sure'] or not r['cut'] and back != 'game' and not lenient:
+                            return None, how + ', but not made out'
+                        return finish(r, f, back, look.get('edge') or last.get('edge', 'gold'), light=look.get('light', 0)), how
+                    pic, why = await asyncio.to_thread(work)
+                    if pic:
+                        self.keep_portrait(n, pic, job)
+                        why = 'taken (%s)' % why
+                    else:
+                        self.fails[n, job] = self.fails.get((n, job), 0) + 1
+                log.info('portrait of %s: %s', n, why)
+            except Exception:
+                log.exception('portrait')
 
         def offline(self, name):
             s = game.statuses().get(name)
@@ -1881,7 +2010,7 @@ def make_bot(cfg, game):
             if not pics:
                 await it.edit_original_response(content='No portrait, kupo: %s.' % why)
                 return
-            c = self.state.get('frame', {}).get(name, {})   # the look you chose last
+            c = self.state.get('frame', {}).get(name) or self.state.get('look') or {}   # the look you chose last
             back, edge = c.get('back', 'crystal'), c.get('edge', 'gold')
             self.picks[name] = {'pics': pics, 'i': None, 'f': None, 'back': back, 'edge': edge, 'light': c.get('light', 0)}
             v = discord.ui.View(timeout=None)
@@ -1932,7 +2061,8 @@ def make_bot(cfg, game):
                 if r['sure']:   # the automatic ones for other jobs copy this framing
                     x, y, z = r['frame']
                     self.state.setdefault('frame', {})[name] = {'i': k['i'], 'dx': (f[0] - x) / z, 'dy': (f[1] - y) / z, 'z': f[2] / z, 'back': k['back'], 'edge': k['edge'], 'light': k['light']}
-                    save_json(STATE, self.state)
+                self.state['look'] = {'back': k['back'], 'edge': k['edge']}   # for characters without a portrait
+                save_json(STATE, self.state)
                 self.picks.pop(name, None)
                 await it.response.edit_message(content='Saved. It will be on the card in a moment, kupo!', attachments=[], view=None)
                 return

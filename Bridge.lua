@@ -64,10 +64,12 @@ v1.8.0 (Mark, 12-30: backgrounds and a border for the portrait): the bot only.
 v1.8.1 (Mark, 12-30: the pictures were too dark): the bot only.
 v1.8.2 (Mark, 12-30: commands go to the PC, whoever is logged in): the bot only.
 v1.8.3 (Mark, 12-30: GH full, ML smart and ML login run at once): the bot only.
+v1.9.0 (Mark, 12-30: a portrait by itself for every mule, right after its login): bridge portrait
+fast = shorter stops, half way round first (the camera starts behind you).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.8.3'
+_addon.version = '1.9.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -99,7 +101,7 @@ local ALLOW_DEFAULT = {
     '^aa$', '^aa%s', '^gh%s', '^gh$', '^ml%s', '^ml$', '^gs%s',
     '^lua [rlu] [%w_%-]+$', '^lua reload [%w_%-]+$', '^lua load [%w_%-]+$', '^lua unload [%w_%-]+$',
     '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge status$',
-    '^bridge portrait$', '^bridge portrait files$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
+    '^bridge portrait$', '^bridge portrait files$', '^bridge portrait fast$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
 }
 local function allow_list()
     local f = io.open(DIR .. 'allow.txt', 'r')
@@ -354,7 +356,7 @@ end)
 -- v1.6.0: the portrait. The camera can't be moved from here, so you turn on the spot: four
 -- screenshots a quarter turn apart, then back. The bot finds you in them (you are what changes).
 -- ---------------------------------------------------------------------------
-function B.portrait(files)
+function B.portrait(files, fast)
     local p, me = windower.ffxi.get_player(), windower.ffxi.get_mob_by_target('me')
     local why = not (p and me and me.x) and 'not in the game yet'
         or B.shooting and 'already taking one'
@@ -368,13 +370,13 @@ function B.portrait(files)
     out('portrait: started')
     coroutine.schedule(function()
         local ok = true
-        for i = 0, 3 do
+        for _, i in ipairs(fast and {2, 3, 1, 0} or {0, 1, 2, 3}) do
             local q, m = windower.ffxi.get_player(), windower.ffxi.get_mob_by_target('me')
             if not q or q.status ~= 0 or not m or (m.x - x) ^ 2 + (m.y - y) ^ 2 > 0.25 then ok = false; break end
             windower.ffxi.turn(f0 + i * math.pi / 2)
-            coroutine.sleep(1)
+            coroutine.sleep(fast and 0.8 or 1)
             if files then windower.send_command('screenshot png hide'); coroutine.sleep(1.2)
-            else out('portrait: shot ' .. (i + 1)); coroutine.sleep(2) end
+            else out('portrait: shot ' .. (i + 1)); coroutine.sleep(fast and 1.2 or 2) end
         end
         if ok then windower.ffxi.turn(f0) end
         B.shooting = nil
@@ -826,7 +828,7 @@ windower.register_event('addon command', function(cmd, arg)
     if cmd == 'update' then
         B.update((arg or ''):lower() == 'check')
     elseif cmd == 'portrait' then
-        B.portrait((arg or ''):lower() == 'files')
+        B.portrait((arg or ''):lower() == 'files', (arg or ''):lower() == 'fast')
     elseif cmd == 'status' then
         write_status()
         windower.add_to_chat(207, '[Bridge] status written: ' .. DIR .. 'status/' .. tostring(me_name()) .. '.json')

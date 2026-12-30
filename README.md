@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.8.3**
+Current version: **1.9.0**
 
 ## Install
 
@@ -104,7 +104,7 @@ Keep the window open: the bot runs while it is open. To start it with Windows, p
 
 ### Pictures
 
-- **Portrait:** press **New portrait** while the character stands idle, somewhere quiet, with the camera zoomed in and its name showing. Bridge turns it on the spot for four pictures and turns it back. The bot cuts out the head and shoulders and clears the background, on your PC (the first time it downloads about 40 MB for that: `numpy`, `onnxruntime` and the U²-Net p model). Pick the one with the face, move and zoom it inside the border, choose a **Background** (crystal light, night, sunset, forest, old map, white, dark, none or the game itself) light him with **Brighter** and **Darker** (a dark picture is brightened by itself), and choose a **Border** (gold, silver, blue, crimson or none), and press **Save**: it shows at the top right of the card. After that, each other job gets its portrait by itself, framed the same way, once the character has stood idle for a minute with no farm running (`auto_portrait: false` turns that off). Your own picture works too: `data/portraits/<Name>_<JOB>.png` or `<Name>.png`.
+- **Portrait:** press **New portrait** while the character stands idle, somewhere quiet, with the camera zoomed in and its name showing. Bridge turns it on the spot for four pictures and turns it back. The bot cuts out the head and shoulders and clears the background, on your PC (the first time it downloads about 40 MB for that: `numpy`, `onnxruntime` and the U²-Net p model). Pick the one with the face, move and zoom it inside the border, choose a **Background** (crystal light, night, sunset, forest, old map, white, dark, none or the game itself) light him with **Brighter** and **Darker** (a dark picture is brightened by itself), and choose a **Border** (gold, silver, blue, crimson or none), and press **Save**: it shows at the top right of the card. **By itself:** a character without a portrait for its job, mules too, gets one a few seconds after it logs in (or once it has stood still for a minute): four quick pictures, the one with the face (YuNet, on your PC), and the background and border you saved last. A button is only needed if you want a different one. `auto_portrait: false` turns that off. Your own picture works too: `data/portraits/<Name>_<JOB>.png` or `<Name>.png`.
 - **Gear:** the equipment window as you wear it now, and as last seen in TP, at a weapon skill and idle. Augments come from findAll's gear log (`//find gear save`).
 - **Screenshot:** the game as it is now. It works with other windows in front, but not while the game is minimized. Only this PC's own player can use it, because it shows your chat.
 
@@ -133,7 +133,7 @@ In `data/bot_config.json` (restart the bot after a change):
 | Setting | What it is |
 |---|---|
 | `channel` | Channel name or link. |
-| `characters` | The characters that always have a card and send alerts. Anyone else who logs in, such as a mule, shares one extra card while online. While your character is offline, the commands from its card go to the PC, and whoever is logged in there runs them (except **Farm DI** and **Restart farm**). |
+| `characters` | Your main characters, the first one first: they send alerts. The first card always shows whoever is logged in on the PC, such as a mule, and goes back to the first character when nobody is. While the card's character is offline, its commands go to the PC, and whoever is logged in there runs them. **Farm DI** and **Restart farm** only work for these characters. |
 | `allowed_users` | User IDs that may press the buttons, besides the bot's owner. |
 | `owner_allowed` | `false`: the bot's owner can't press buttons and gets no alerts here. |
 | `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |
