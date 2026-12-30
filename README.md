@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.8.1**
+Current version: **1.8.2**
 
 ## Install
 
@@ -133,7 +133,7 @@ In `data/bot_config.json` (restart the bot after a change):
 | Setting | What it is |
 |---|---|
 | `channel` | Channel name or link. |
-| `characters` | The characters that always have a card and send alerts. Anyone else who logs in, such as a mule, shares one extra card while online. |
+| `characters` | The characters that always have a card and send alerts. Anyone else who logs in, such as a mule, shares one extra card while online. While your character is offline, the commands from its card go to the PC, and whoever is logged in there runs them (except **Farm DI** and **Restart farm**). |
 | `allowed_users` | User IDs that may press the buttons, besides the bot's owner. |
 | `owner_allowed` | `false`: the bot's owner can't press buttons and gets no alerts here. |
 | `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |

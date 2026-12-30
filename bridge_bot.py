@@ -35,6 +35,7 @@ PC = re.sub(r'[^A-Za-z0-9-]', '', platform.node())[:24] or 'pc'
 STATE = os.path.join(DATA, 'bot_state_%s.json' % PC)
 
 FRESH = 30          # s: a status file older than this = the character is offline
+ALL = 'all'         # Bridge's inbox for whoever is logged in on this PC
 OFFLINE_ALERT = 180  # s without a status before the offline alert
 FARM_STALE = 180    # s without a farm line before "AA stopped reporting"
 QUIET = 300         # s without alerts for a character after a command from Discord
@@ -126,6 +127,21 @@ class Game:
                 except (ValueError, OSError):
                     pass
         return self.last
+
+    def who(self, name, now):
+        """Who is logged in when this one is not: a mule on this PC. None = nobody, or two at once."""
+        st = self.statuses()
+        if name in st and age(st[name], now) <= FRESH:
+            return None
+        on = [n for n, s in st.items() if n != name and age(s, now) <= FRESH]
+        if len(on) > 1:   # one just left for the other; Bridge writes every 5 s
+            on = [n for n in on if age(st[n], now) <= 12]
+        return on[0] if len(on) == 1 else None
+
+    def outs(self):
+        """The size of every character's answers file."""
+        d = os.path.join(self.data, 'out')
+        return {fn[:-4]: self.out_size(fn[:-4]) for fn in (os.listdir(d) if os.path.isdir(d) else ()) if fn.endswith('.txt')}
 
     def _p(self, sub, name):
         return os.path.join(self.data, sub, name + '.txt')
@@ -1382,7 +1398,7 @@ def make_bot(cfg, game):
     def cut(s, n):
         return s if len(s) <= n else s[:n - 1] + '…'
 
-    def card(name, s, now, pic=False):
+    def card(name, s, now, pic=False, other=None):
         """The embeds of a card. A picture in the corner narrows every line of its embed, so with a
         portrait the name lines get an embed of their own and the rest keeps the full width."""
         s = s or {}
@@ -1420,7 +1436,7 @@ def make_bot(cfg, game):
             if t and act == 'fighting' and t.get('name') != name:
                 d.append('🎯 %s, %s%%' % (t.get('name'), t.get('hpp')))
         else:
-            d = []
+            d = ['🔁 **%s** is on: commands go there' % other] if other else []
         if on and pace(s):
             d.append(pace(s))
         e.description = '\n'.join(top + d + ['Updated <t:%d:R>' % int(s.get('updated') or 0)])
@@ -1452,9 +1468,9 @@ def make_bot(cfg, game):
         return v
 
     class CommandBox(discord.ui.Modal):
-        def __init__(self, bot, name, text=''):
-            super().__init__(title=cut('Command for ' + name, 45), timeout=600)
-            self.bot, self.name = bot, name
+        def __init__(self, bot, name, text='', card_of=None):
+            super().__init__(title=cut('Command for ' + (PC if name == ALL else name), 45), timeout=600)
+            self.bot, self.name, self.card_of = bot, name, card_of or name   # drop alerts belong to the card
             self.box = discord.ui.TextInput(label='Without the //', default=text or None, max_length=200,
                                             placeholder='aa farm Glavoid Shell 50')
             self.add_item(self.box)
@@ -1462,7 +1478,7 @@ def make_bot(cfg, game):
         async def on_submit(self, it):
             m = re.match(r'/*alert\b\s*(off\b)?\s*(.*)$', self.box.value.strip(), re.I)
             if m:
-                await self.bot.drop_list(it, self.name, m.group(2).strip(), bool(m.group(1)))
+                await self.bot.drop_list(it, self.card_of, m.group(2).strip(), bool(m.group(1)))
                 return
             await self.bot.run_commands(it, self.name, [game.typed(self.box.value)])
 
@@ -1619,7 +1635,7 @@ def make_bot(cfg, game):
         async def show(self, slot, name, s, now):
             pic = self.pic(name, s)
             stamp = (pic, os.path.getmtime(pic)) if pic else None
-            e = card(name, s, now, bool(pic))
+            e = card(name, s, now, bool(pic), game.who(name, now) if slot != '*' else None)
             d = [x.to_dict() for x in e], stamp
             # the picture goes up only when it is new; an edit without it keeps the one there
             files = {} if self.up.get(slot) == stamp else {'attachments': [discord.File(pic, 'portrait.png')] if pic else []}
@@ -1667,6 +1683,11 @@ def make_bot(cfg, game):
             if len(p) != 4 or p[0] != 'bridge' or p[1] != PC:
                 return   # another PC's card
             name, act = p[2], p[3]
+            # the card's character is not on: commands go to this PC's inbox (all.txt), and
+            # whoever is logged in, or logs in next, runs them
+            s, now = game.statuses().get(name), time.time()
+            to = name if s and age(s, now) <= FRESH else ALL
+            seen = game.who(name, now) or name   # for what needs one window
             try:
                 if act.startswith('t:') and it.user.id in self.targets():
                     await it.response.send_modal(TellBox(self, name, act[2:]))
@@ -1680,7 +1701,7 @@ def make_bot(cfg, game):
                 elif act.startswith('k:'):
                     await self.frame_portrait(it, name, do=act[2:])
                 elif act == 'cmd':
-                    await it.response.send_modal(CommandBox(self, name))
+                    await it.response.send_modal(CommandBox(self, to, card_of=name))
                 else:
                     yes = act.startswith('y')
                     i = int(act.lstrip('y'))
@@ -1697,19 +1718,20 @@ def make_bot(cfg, game):
                     elif b.get('show') == 'gear':
                         await self.gear(it, name)
                     elif b.get('show') == 'screen':
-                        await self.screenshot(it, name)
+                        await self.screenshot(it, seen)
                     elif b.get('show') == 'portrait':
                         await self.new_portrait(it, name)
                     elif b.get('show') == 'update':
-                        await self.update_bridge(it, name)
+                        await self.update_bridge(it, seen)
                     elif 'edit' in b:
-                        await it.response.send_modal(CommandBox(self, name, b['edit']))
+                        await it.response.send_modal(CommandBox(self, to, b['edit'], card_of=name))
                     elif b.get('confirm') and not yes:
                         v = discord.ui.View(timeout=None)
-                        v.add_item(discord.ui.Button(label='Yes, ' + b['label'], style=discord.ButtonStyle.danger, custom_id=cid(name, 'y%d' % i)))
-                        await it.response.send_message('%s on %s? This can log the character out.' % (b['label'], name), view=v, ephemeral=True)
+                        v.add_item(discord.ui.Button(label='Yes, ' + b['label'], style=discord.ButtonStyle.danger, custom_id=cid(to, 'y%d' % i)))
+                        await it.response.send_message('%s on %s? This can log the character out.' % (b['label'], PC if to == ALL else to), view=v, ephemeral=True)
                     else:
-                        await self.run_commands(it, name, b['commands'])
+                        # a farm is this character's own: never started on a mule
+                        await self.run_commands(it, name if any('{farm}' in c for c in b['commands']) else to, b['commands'])
             except discord.HTTPException as e:
                 log.warning('button: %s', e)
 
@@ -2117,35 +2139,42 @@ def make_bot(cfg, game):
             if any(bad_command(c) for c in commands):
                 return await no('One command at a time, without `;`.')
             s = game.statuses().get(name)
-            if not s or age(s, time.time()) > FRESH:
-                return await no("%s is offline (no word from Bridge for %d s), so nothing was sent." % (name, FRESH))
+            if name != ALL and (not s or age(s, time.time()) > FRESH):
+                other = game.who(name, time.time())
+                return await no("%s is offline (no word from Bridge for %d s), so nothing was sent.%s" % (
+                    name, FRESH, ' %s is on now.' % other if other else ''))
             await it.response.defer(ephemeral=True, thinking=True)
             log.info('%s (%s) -> %s: %s', it.user, it.user.id, name, ' | '.join(commands))
-            self.watch.quiet[name] = time.time() + QUIET
+            who = game.who('', time.time()) if name == ALL else name
+            if who:
+                self.watch.quiet[who] = time.time() + QUIET
             for c in commands:
                 f = farm_command(c)
-                if f and self.state['farms'].get(name) != f:
-                    self.state['farms'][name] = f
+                if f and who and self.state['farms'].get(who) != f:
+                    self.state['farms'][who] = f
                     save_json(STATE, self.state)
-            pos = game.out_size(name)
+            sizes = game.outs()
+            who = None if name == ALL else name   # for the PC: the one whose answers file grows
             game.send(name, commands)
             start = last = time.time()
             shown = None
             waits = sum(float(m.group(1)) for c in commands for m in [re.match(r'wait\s+([\d.]+)', c)] if m)
             while time.time() - start < 60 + waits:
                 await asyncio.sleep(2)
-                lines = game.out_since(name, pos)
+                if not who:
+                    who = next((n for n, z in game.outs().items() if z > sizes.get(n, 0)), None)
+                lines = game.out_since(who, sizes.get(who, 0)) if who else []
                 if not lines:
-                    if time.time() - start > 15:
+                    if time.time() - start > (15 if name != ALL else 45):   # a character change takes a while
                         back = game.withdraw(name, commands)
                         await it.edit_original_response(content='%s: Bridge did not pick it up%s.' % (
-                            name, ', so I took it back' if back else ' or has not answered'))
+                            'Nobody seems to be logged in on %s' % PC if name == ALL else name, ', so I took it back' if back else ' or has not answered'))
                         return
                     continue
                 text, more = answer(lines)
                 if text != shown:
                     shown, last = text, time.time()
-                    await it.edit_original_response(content='**%s**\n```\n%s\n```' % (name, text or 'Sent.'))
+                    await it.edit_original_response(content='**%s**\n```\n%s\n```' % (who, text or 'Sent.'))
                 elif more:   # full: the rest is AA's running commentary
                     return
                 elif time.time() - last > 22 + waits:
