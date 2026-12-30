@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.15.2**
+Current version: **1.16.0**
 
 ## Install
 
@@ -163,6 +163,17 @@ In `data/bot_config.json` (restart the bot after a change):
 | `buttons` | Your own buttons, in the format of `BUTTONS` in `bridge_bot.py`. A button can have `"not_on": ["Name"]` or `"only_on": ["Name"]` to leave it off some characters' cards. |
 
 What was pressed, and by whom, is in `data/bot.log`.
+
+## AutoAttack learning from every PC (v1.16.0)
+
+Each PC's AutoAttack learns mob spots, IDs and respawn times, NM timers, navigation tricks (stuck spots, escapes, doors and objects that move you), camps and routes. To get that back to the PC that builds AutoAttack releases:
+
+1. Create a private channel **#aa-learnings** on the server that only the bot can see.
+2. On a friend's PC (no OneDrive sync folder), the bot zips what AutoAttack learned (`autoattack/data/sync/` and the NM log) and posts it there **once an hour**, only when something changed.
+3. On the release PC (the one with the `mob data sync` folder), the bot checks the channel every 15 minutes and unpacks each new post into that folder. Only the known learning file names are taken, none bigger than 2 MB, and nothing in them is run.
+4. The next AutoAttack release merges the folder into the shipped data, and everyone gets it with `aa update`.
+
+Settings in `data/bot_config.json`: `learn_channel` (default `aa-learnings`) and `learn_sync_dir` (default: the usual OneDrive folder).
 
 ## Releasing
 

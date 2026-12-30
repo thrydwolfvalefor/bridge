@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -92,7 +93,19 @@ DEFAULTS = {
     'places': {"King Ranperre's Tomb": 'the Tomb', 'Mog Garden': 'the Mog Garden'},
     'clear_minutes': 10,    # answers only you can see are deleted after this long (14 at most, 0 = never)
     'show_gil': False, 'card_seconds': 15, 'buttons': None,
+    # v1.16.0: AutoAttack's learning from every PC back to the one that builds the releases
+    'learn_channel': 'aa-learnings',   # a private channel only the bot can see
+    'learn_sync_dir': '',              # the release PC's sync folder ('' = the usual OneDrive one)
 }
+# v1.16.0 (Mark, 12-30 16:28: "a way to get all the learnings from Joe and Bugsy's PCs for auto attack
+# back to my PC ... mob locations, NM spawn timers, and IDs ... navigation points and tricks to get out
+# of stuck areas"): a PC without the sync folder posts what its AutoAttack learned (autoattack/data/
+# sync + the NM log) to #aa-learnings once an hour when it changed; a PC with the sync folder (the one
+# that builds the releases) takes every new post there into that folder -- the next release ships it.
+# Only these file names are taken, none bigger than 2 MB; nothing in them is run.
+LEARN_SYNC = r'C:\Users\thryd\OneDrive\Games\FFXI\mob data sync'
+LEARN_OK = re.compile(r'^(mobs_[A-Za-z]+_\d+\.lua|npcs_[A-Za-z]+_\d+\.txt|nav_[A-Za-z]+\.lua|navlearn_[A-Za-z]+\.lua|routes_[A-Za-z]+\.lua|nmlog_[A-Za-z0-9-]+_\d+\.txt)$')
+LEARN_EVERY = 3600
 PORTRAITS = os.path.join(DATA, 'portraits')   # <Name>_<JOB>.png or <Name>.png; your own picture works too
 GEAR_SETS = {'now': 'Wearing now', 'tp': 'TP', 'ws': 'Weapon skill', 'idle': 'Idle'}
 NO_PIL = 'Pictures need Pillow. In the bot\'s folder run: py -3 -m pip install pillow'
@@ -1994,6 +2007,12 @@ def make_bot(cfg, game):
                     log.warning('%s: %s', type(e).__name__, e)
                 except Exception:
                     log.exception('tick')
+                try:   # v1.16.0
+                    await self.learn(time.time())
+                except (discord.HTTPException, OSError, asyncio.TimeoutError) as e:
+                    log.warning('AA learnings: %s: %s', type(e).__name__, e)
+                except Exception:
+                    log.exception('learn')
                 if self.restart or not self.updating and self.updated():
                     log.info('Restarting%s.', '' if self.restart else ': bridge_bot.py was updated')
                     self.exit_code = EXIT_RESTART
@@ -2011,6 +2030,83 @@ def make_bot(cfg, game):
                 return True
             except (OSError, SyntaxError, ValueError):
                 return False
+
+        def learn_chan(self):
+            want = str(cfg.get('learn_channel') or '').strip()
+            if not want:
+                return None
+            ids = re.findall(r'\d{15,}', want)
+            chans = [c for g in self.guilds for c in g.text_channels]
+            return next((c for c in chans if (c.id == int(ids[-1]) if ids else c.name == want.lstrip('#').lower())), None)
+
+        async def learn(self, now):
+            """v1.16.0: AutoAttack's learning: posted from a friend's PC, taken in on the release PC."""
+            if now < self.state.get('learn_t', 0):
+                return
+            sync = cfg.get('learn_sync_dir') or LEARN_SYNC
+            collect = os.path.isdir(sync)
+            self.state['learn_t'] = now + (900 if collect else LEARN_EVERY)
+            ch = self.learn_chan()
+            if not ch:
+                return
+            aa = os.path.normpath(os.path.join(game.data, '..', '..', 'autoattack', 'data'))
+            if collect:
+                after = self.state.get('learn_after')
+                got = 0
+                async for m in ch.history(limit=200, after=discord.Object(after) if after else None, oldest_first=True):
+                    self.state['learn_after'] = m.id
+                    if not m.content.startswith('AA learnings from ') or m.content.startswith('AA learnings from %s ' % PC):
+                        continue
+                    for a in m.attachments:
+                        if not (a.filename.endswith('.zip') and a.size < 8 * 1024 * 1024):
+                            continue
+                        try:
+                            z = zipfile.ZipFile(io.BytesIO(await a.read()))
+                        except (zipfile.BadZipFile, discord.HTTPException):
+                            continue
+                        for zi in z.infolist():
+                            n = os.path.basename(zi.filename)
+                            if not LEARN_OK.match(n) or zi.file_size > 2 * 1024 * 1024:
+                                continue
+                            d = os.path.join(sync, 'nm_log') if n.startswith('nmlog_') else sync
+                            os.makedirs(d, exist_ok=True)
+                            with open(os.path.join(d, n), 'wb') as f:
+                                f.write(z.read(zi))
+                            got += 1
+                save_json(STATE, self.state)
+                if got:
+                    log.info('AA learnings: %d file(s) from other PCs into %s.', got, sync)
+                return
+            # a friend's PC: what changed goes out
+            files = []
+            sd = os.path.join(aa, 'sync')
+            for n in (os.listdir(sd) if os.path.isdir(sd) else ()):
+                if LEARN_OK.match(n):
+                    files.append((os.path.join(sd, n), n))
+            ld = os.path.join(aa, 'nm_log')
+            for n in (os.listdir(ld) if os.path.isdir(ld) else ()):
+                if re.fullmatch(r'\d+\.txt', n):
+                    files.append((os.path.join(ld, n), 'nmlog_%s_%s' % (PC, n)))
+            if not files:
+                return
+            sig = ';'.join('%s:%d:%d' % (n, os.path.getsize(p), os.path.getmtime(p)) for p, n in sorted(files, key=lambda x: x[1]))
+            if sig == self.state.get('learn_sig'):
+                return
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, 'w', zipfile.ZIP_DEFLATED) as z:
+                for p, n in files:
+                    if os.path.getsize(p) <= 2 * 1024 * 1024:
+                        z.write(p, n)
+            if b.tell() > 8 * 1024 * 1024:
+                log.warning('AA learnings: %d KB is too big for one post.', b.tell() // 1024)
+                return
+            b.seek(0)
+            who = ', '.join(cfg['characters']) or 'this PC'
+            await ch.send('AA learnings from %s (%s): %d file%s.' % (PC, who, len(files), '' if len(files) == 1 else 's'),
+                          file=discord.File(b, 'aa-learnings-%s-%s.zip' % (PC, time.strftime('%Y%m%d-%H%M'))), silent=True)
+            self.state['learn_sig'] = sig
+            save_json(STATE, self.state)
+            log.info('AA learnings: %d file(s) posted to #%s.', len(files), ch.name)
 
         async def tick(self, now):
             st = game.statuses()

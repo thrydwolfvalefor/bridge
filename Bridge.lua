@@ -103,10 +103,15 @@ v1.15.0 (Mark, 12-30: GearSwap for every character, MuleLogger on Shadowhammer's
 loaded and updated like the others.
 v1.15.1 (Mark, 12-30): GearSwap after AutoAttack, before FindAll.
 v1.15.2 (Mark, 12-30: an AA fight button; AA stop and AA reload named like the commands): the bot only.
+v1.16.0 (Mark, 12-30: "get all the learnings from Joe and Bugsy's PCs for auto attack back to my PC"):
+the bot only. A PC without the sync folder posts what its AutoAttack learned (autoattack/data/sync and
+the NM log, AA v9.33+) to #aa-learnings once an hour when it changed; the PC with the sync folder takes
+the new posts into it, and the next AutoAttack release ships them. Bot settings: learn_channel,
+learn_sync_dir.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.15.2'
+_addon.version = '1.16.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
