@@ -57,7 +57,6 @@ DEFAULTS = {
                                           # visitant
     'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
     'summary': '08:00',     # the morning summary DM: when, on this PC's clock ('' = none)
-    'log_folders': [],      # more folders with Windower chat logs, for the dragon totals
     'show_gil': False, 'card_seconds': 15, 'buttons': None,
 }
 log = logging.getLogger('bridge')
@@ -274,7 +273,7 @@ def farm_title(f):
     return 'Farming %s%s' % (many(f['item']), have)
 
 
-def status_block(s, f, on, now, full=False, dragons=None):
+def status_block(s, f, on, now, full=False):
     """(title, text) of what the character is up to: 'Status: Farming Glavoid Shells (currently 16)'."""
     a = s.get('aa') or {}
     if on and f and f['running'] and f['age'] < 90:
@@ -287,8 +286,8 @@ def status_block(s, f, on, now, full=False, dragons=None):
             out.append('🐉 **%d** dragon%s · **%s** beads/hr' % (a.get('dragons', 0), '' if a.get('dragons') == 1 else 's', short(a.get('per_hour'))))
         if a.get('note'):
             out.append('💬 ' + first_up(a['note']))
-        if dragons and farming(a) == 'Domain Invasion':
-            out.append(dragons)
+        if farming(a) == 'Domain Invasion' and dragon_totals(s):
+            out.append(dragon_totals(s))
         return t, '\n'.join(out + [since])
     if on and a.get('mode') and s.get('idle', 0) < 300:
         w = a.get('what')
@@ -339,72 +338,13 @@ def pace(s):
     return ' · '.join(out)
 
 
-class Dragons:
-    """Domain Invasion dragons each character was rewarded for, counted from Windower's chat logs
-    (logs/<Name>_<date>.log). A kill is an "Overall evaluation" followed by escha beads. What a
-    file held is kept, so the totals survive the file being deleted."""
-    NAMES = {b"Zi'Tah": 'Azi Dahaka', b"Ru'Aun": 'Naga Raja', b'Reisenjima': 'Quetzalcoatl'}
-    RX = re.compile(rb"=== Area: (?P<zone>[^\n]{0,60})|defeats[^A-Za-z\n]{1,6}(?P<dragon>Azi Dahaka|Naga Raja|Quetzalcoatl)\."
-                    rb"|(?P<eval>Overall evaluation:)|You obtain[^A-Za-z\d\n]{1,6}(?P<beads>\d+)[^A-Za-z\n]{1,6}escha beads")
-    NEAR = 8000   # bytes between the evaluation, the kill and the beads
-
-    def __init__(self, folders, path):
-        self.folders, self.path = folders, path
-        try:
-            self.files = load_json(path, {})
-        except ValueError:
-            self.files = {}
-
-    def count(self, data):
-        n, zone, dragon, at, ev = {}, None, None, -10 ** 9, -10 ** 9
-        for m in self.RX.finditer(data):
-            if m.group('zone') is not None:
-                zone = next((d for z, d in self.NAMES.items() if z in m.group('zone')), None)
-            elif m.group('dragon'):
-                dragon, at = m.group('dragon').decode(), m.start()
-            elif m.group('eval'):
-                ev = m.start()
-            elif m.start() - ev < self.NEAR:
-                d = dragon if m.start() - at < self.NEAR else zone or 'Unknown'
-                e = n.setdefault(d, [0, 0])
-                e[0] += 1
-                e[1] += int(m.group('beads'))
-                ev = -10 ** 9
-        return n
-
-    def scan(self, names):   # in a thread: the first time reads every log
-        new = False
-        for folder in self.folders:
-            for fn in (os.listdir(folder) if os.path.isdir(folder) else ()):
-                m = re.match(r'([A-Za-z]+)_.*\.log$', fn)
-                if not m or m.group(1) not in names:
-                    continue
-                p = os.path.join(folder, fn)
-                try:
-                    size = os.path.getsize(p)
-                    old = self.files.get(p)
-                    if old and old['size'] == size:
-                        continue
-                    with open(p, 'rb') as f:
-                        self.files[p] = {'name': m.group(1), 'size': size, 'n': self.count(f.read())}
-                    new = True
-                except OSError:
-                    pass
-        if new:
-            save_json(self.path, self.files)
-
-    def text(self, name):
-        n = Counter()
-        beads = 0
-        for f in list(self.files.values()):
-            if f['name'] == name:
-                for d, (k, b) in f['n'].items():
-                    n[d] += k
-                    beads += b
-        if not n:
-            return None
-        parts = ['%s **%d**' % (d, n[d]) for d in list(self.NAMES.values()) + ['Unknown'] if n[d] or d != 'Unknown']
-        return '🏆 All time: **%d** dragons, %s beads\n%s' % (sum(n.values()), '{:,}'.format(beads), ' · '.join(parts))
+def dragon_totals(s):
+    """The Domain Invasion totals as an NPC gave them, and the kills since that talk."""
+    l = s.get('dragons') or []
+    if l:
+        more = any(d.get('since') for d in l)
+        return '🏆 ' + ' · '.join('%s **{:,}**%s'.format(d['total']) % (d['name'], ' +%d' % d['since'] if d.get('since') else '') for d in l) + (
+            '\n(+ = since you last asked the NPC)' if more else '')
 
 
 class Ledger:
@@ -626,7 +566,6 @@ def make_bot(cfg, game):
     buttons = (cfg.get('buttons') or BUTTONS)[:24]
     styles = {'green': discord.ButtonStyle.success, 'red': discord.ButtonStyle.danger, 'blue': discord.ButtonStyle.primary}
     none = discord.AllowedMentions.none()
-    dragons = Dragons([os.path.join(game.data, '..', '..', '..', 'logs')] + list(cfg['log_folders']), os.path.join(game.data, 'bot_dragons_%s.json' % PC))
 
     def cut(s, n):
         return s if len(s) <= n else s[:n - 1] + '…'
@@ -661,7 +600,7 @@ def make_bot(cfg, game):
             d.append(pace(s))
         e.description = '\n'.join(d + ['Updated <t:%d:R>' % int(s.get('updated') or 0)])
         f = farm_info(s, now)
-        t, text = status_block(s, f, on, now, dragons=dragons.text(name))
+        t, text = status_block(s, f, on, now)
         e.add_field(name=cut(t, 250), value=cut(text, 1000), inline=False)
         if not on:
             return e
@@ -705,7 +644,7 @@ def make_bot(cfg, game):
                 pass
             self.watch, self.owners, self.shown = Watcher(cfg['alerts_off']), set(), {}
             self.chan, self.said, self.next_cards = None, None, 0
-            self.ledger, self.next_scan, self.next_save, self.scanning = Ledger(self.state), 0, 0, None
+            self.ledger, self.next_save = Ledger(self.state), 0
             self.mtime = os.path.getmtime(__file__)
             self.exit_code = 0
 
@@ -809,9 +748,6 @@ def make_bot(cfg, game):
             if self.ledger.dirty and now >= self.next_save:
                 self.next_save, self.ledger.dirty = now + 60, False
                 save_json(STATE, self.state)
-            if now >= self.next_scan and (self.scanning is None or self.scanning.done()):
-                self.next_scan = now + 300
-                self.scanning = asyncio.create_task(asyncio.to_thread(dragons.scan, set(cfg['characters'])))
             m = re.fullmatch(r'(\d\d?):(\d\d)', str(cfg['summary'] or ''))
             t = time.localtime(now)
             if m and 0 <= t.tm_hour * 60 + t.tm_min - int(m.group(1)) * 60 - int(m.group(2)) < 240:
@@ -933,10 +869,7 @@ def make_bot(cfg, game):
             f, on, a = farm_info(s, now), age(s, now) <= FRESH, s.get('aa') or {}
             pop = bool(on and f and f['running'] and f['age'] < 90)
             live = pop or bool(on and a.get('mode'))
-            all_time = dragons.text(name)
-            t, text = status_block(s, f, on, now, True, all_time)
-            if all_time and all_time not in text:
-                text += '\n\n🐉 Domain Invasion\n' + all_time
+            t, text = status_block(s, f, on, now, True)
             e = discord.Embed(title=cut(t, 250), colour=0x3BA55D if live else 0x747F8D, description=cut(text, 4000))
             left = abyssea(s, now)
             if live and left is not None:

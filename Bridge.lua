@@ -37,10 +37,13 @@ status file (walking is worked out from your position), and for aa farm beads th
 dragons, beads an hour and AA's last word on it.
 v1.5.0 (Mark, 12-30: morning summary): totals (kills, EP, CP, XP, deaths since Bridge loaded),
 and away = true for party members in another zone.
+v1.5.1 (Mark, 12-30: "I only want the data if it's accurate ... when you talk to certain NPCs and
+you ask it about totals you can get dragon totals"): the Domain Invasion dragon totals, taken
+from what an NPC tells you, kept in data/dragons_<character>.txt.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.5.0'
+_addon.version = '1.5.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -359,11 +362,114 @@ local function visitant_end(p)
     return V.disk and V.disk > now and V.disk <= now + 7300 and V.disk or nil
 end
 
+-- ---------------------------------------------------------------------------
+-- v1.5.1: Domain Invasion dragon totals, only as an NPC states them: in a conversation, a line
+-- with one dragon, one number and a word that makes it a count. Everything an NPC says with a
+-- dragon's name in it (and the menu data of the three Elvorseal NPCs) also goes to
+-- data/dragons_<character>_raw.txt, to check the wording. Kills since that talk are counted
+-- apart: an "Overall evaluation" and then escha beads, in the dragon's zone.
+-- ---------------------------------------------------------------------------
+local DRAGON = {[288] = 'Azi Dahaka', [289] = 'Naga Raja', [291] = 'Quetzalcoatl'}
+local ORDER = {'Azi Dahaka', 'Naga Raja', 'Quetzalcoatl'}
+local ELVO = {['Affi'] = true, ['Dremi'] = true, ['Shiftrix'] = true}
+local COUNTS = {'defeat', 'vanquish', 'slain', 'slay', 'felled', 'conquer', 'victor', 'triumph', 'total', 'tally', 'kill', ' times'}
+local NOT_COUNTS = {'minute', 'hour', 'second', 'level', 'point', 'evaluation', 'bead', 'silt', '%%'}
+local DR = {t = {}, raw = {}, raw_n = 0, talk = -99}
+local function dr_save()
+    local f = DR.name and io.open(DIR .. 'dragons_' .. DR.name .. '.txt', 'w')
+    if not f then return end
+    f:write('# dragon|total the NPC gave|when (Unix time)|kills since\n')
+    for _, d in ipairs(ORDER) do
+        local e = DR.t[d]
+        if e then f:write(string.format('%s|%d|%d|%d\n', d, e.total or -1, e.at or 0, e.since or 0)) end
+    end
+    f:close()
+end
+local function dr_load(name)
+    if DR.name == name then return end
+    DR.name, DR.t, DR.raw, DR.raw_n = name, {}, {}, 0
+    local f = io.open(DIR .. 'dragons_' .. name .. '.txt', 'r')
+    if not f then return end
+    for l in f:lines() do
+        local d, n, at, since = l:match('^([^#|]+)|(%-?%d+)|(%d+)|(%d+)')
+        n = tonumber(n)
+        if d then DR.t[d] = {total = n >= 0 and n or nil, at = tonumber(at), since = tonumber(since)} end
+    end
+    f:close()
+end
+local function dr_raw(s)
+    if DR.raw[s] or DR.raw_n >= 300 or not DR.name then return end
+    DR.raw[s], DR.raw_n = true, DR.raw_n + 1
+    local t = windower.ffxi.get_mob_by_target('t')
+    local f = io.open(DIR .. 'dragons_' .. DR.name .. '_raw.txt', 'a')
+    if f then f:write(os.date('%Y-%m-%d %H:%M:%S ') .. '[' .. tostring(t and t.name or '?') .. '] ' .. s .. '\n'); f:close() end
+end
+local function dr_line(l)   -- one line or sentence -> dragon, count
+    local dragon
+    for _, d in ipairs(ORDER) do
+        if l:find(d, 1, true) then if dragon then return end; dragon = d end
+    end
+    if not dragon then return end
+    local n, num = 0, nil
+    local bare = l:gsub('(%d),(%d%d%d)', '%1%2')
+    for x in bare:gmatch('%d+') do n, num = n + 1, tonumber(x) end
+    if n ~= 1 then return end
+    local low = bare:lower()
+    for _, w in ipairs(NOT_COUNTS) do if low:find(w) then return end end
+    if bare:match('^%W*' .. dragon .. '%s*[:x%-]*%s*%d+%W*$') then return dragon, num end   -- "Azi Dahaka: 41"
+    for _, w in ipairs(COUNTS) do if low:find(w, 1, true) then return dragon, num end end
+end
+local function dr_heard(text, s)
+    if s:find('[AA]', 1, true) or s:find('[Bridge]', 1, true) or s:find('Unity', 1, true) then return end
+    if s:find('Overall evaluation: %d') then DR.eval = os.clock(); return end
+    if s:match('You obtain %d+ escha beads') then
+        local info = windower.ffxi.get_info()
+        local d = info and DRAGON[info.zone]
+        if d and DR.name and DR.eval and os.clock() - DR.eval < 60 then
+            local e = DR.t[d] or {}
+            e.since, DR.t[d], DR.eval = (e.since or 0) + 1, e, nil
+            dr_save()
+        end
+        return
+    end
+    local p = windower.ffxi.get_player()
+    if not p or (p.status ~= 4 and os.clock() - DR.talk > 5) then return end
+    if p.status == 4 then DR.talk = os.clock() end
+    dr_load(p.name)
+    local got
+    -- colour (30 / 31) and prompt (127) codes carry a byte that can be a digit ("37" + 127 "1")
+    text = tostring(text):gsub('[\30\31\127].', '')
+    for l in text:gsub('[\7\r]', '\n'):gsub('([%.!%?]) ', '%1\n'):gmatch('[^\n]+') do
+        l = l:gsub('[%z\1-\31\127]', '')
+        for _, d in ipairs(ORDER) do if l:find(d, 1, true) then dr_raw(l); break end end
+        local d, n = dr_line(l)
+        if d then DR.t[d] = {total = n, at = os.time(), since = 0}; got = true end
+    end
+    if got then dr_save() end
+end
+windower.register_event('incoming chunk', function(id, data)
+    if id ~= 0x034 and id ~= 0x05C then return end
+    local t = windower.ffxi.get_mob_by_target('t')
+    if not (t and ELVO[t.name]) then return end
+    local h = data:sub(5, 60):gsub('.', function(c) return string.format('%02X', c:byte()) end)
+    dr_raw(string.format('packet 0x%03X %s', id, h))
+end)
+local function dr_status(name)
+    dr_load(name)
+    local l = {}
+    for _, d in ipairs(ORDER) do
+        local e = DR.t[d]
+        if e and e.total then l[#l + 1] = {name = d, total = e.total, at = e.at, since = e.since or 0} end
+    end
+    return #l > 0 and l or nil
+end
+
 -- what the addons say after a command
 windower.register_event('incoming text', function(text)
     local s = tostring(text or ''):gsub('[%z\1-\31\127]', '')
     aa_heard(s)
     visitant_heard(s)
+    dr_heard(text or '', s)
     if os.clock() > B.echo then return end
     if s:find('[AA]', 1, true) or s:find('GardenHelper', 1, true) or s:find('MuleLogger', 1, true)
        or s:find('GearSwap', 1, true) or s:find('Bridge', 1, true) then out('  ' .. s) end
@@ -447,6 +553,7 @@ local function build_status()
     S.rates = {ep = rate(PTS.ep), cp = rate(PTS.cp), xp = rate(PTS.xp)}   -- v1.3.0
     S.dps = dps_now(p.name)
     S.totals = TOT
+    S.dragons = dr_status(p.name)   -- v1.5.1
     S.aa = B.aa
     S.visitant_end = visitant_end(p)   -- v1.3.1
     S.idle = os.time() - D.idle
