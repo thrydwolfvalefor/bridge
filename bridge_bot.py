@@ -17,6 +17,7 @@ import importlib.util
 import io
 import json
 import logging
+import math
 import os
 import platform
 import re
@@ -988,6 +989,143 @@ def prepare(pics):
     return res
 
 
+# what goes behind and around a portrait; the first of each is the default
+BACKS = {'crystal': 'Crystal light', 'night': 'Moonlit night', 'sunset': 'Desert sunset', 'forest': 'Deep forest', 'map': 'Old map',
+         'white': 'White', 'dark': 'Dark', 'clear': 'None (see-through)', 'game': 'The game itself'}
+EDGES = {'gold': 'Gold', 'silver': 'Silver', 'blue': 'Crystal blue', 'red': 'Crimson', 'none': 'No border'}
+
+
+def scenery(kind, z):
+    """A drawn background, z pixels square. Always the same picture for the same kind."""
+    from PIL import Image, ImageDraw, ImageFilter
+    import random
+    rnd = random.Random(kind)
+
+    def fade(*stops):
+        im = Image.new('RGB', (1, 256))
+        for y in range(256):
+            t = y / 255 * (len(stops) - 1)
+            i = min(int(t), len(stops) - 2)
+            im.putpixel((0, y), tuple(round(a + (b - a) * (t - i)) for a, b in zip(stops[i], stops[i + 1])))
+        return im.resize((z, z), Image.Resampling.BICUBIC)
+
+    def glow(im, x, y, r, col, a):
+        m = Image.new('L', (z, z))
+        ImageDraw.Draw(m).ellipse(((x - r) * z, (y - r) * z, (x + r) * z, (y + r) * z), fill=a)
+        im.paste(Image.new('RGB', (z, z), col), (0, 0), m.filter(ImageFilter.GaussianBlur(z * r * .45)))
+
+    def hills(im, base, rough, col):
+        pts, y = [(0, z)], base
+        for i in range(13):
+            y = max(base - rough, min(base + rough, y + rnd.uniform(-rough, rough) * .8))
+            pts.append((i * z / 12, y * z))
+        ImageDraw.Draw(im).polygon(pts + [(z, z)], fill=col)
+    if kind == 'white':
+        return Image.new('RGB', (z, z), '#ffffff')
+    if kind == 'crystal':
+        im = fade((14, 20, 66), (34, 84, 160), (120, 205, 235))
+        glow(im, .5, .55, .42, (215, 245, 255), 190)
+        for x, w, h, lean in ((.02, .13, .72, .05), (.16, .1, .48, -.03), (.98, .14, .8, -.06), (.84, .1, .52, .03), (.3, .07, .3, .03), (.72, .07, .33, -.02)):
+            tip, l, r, sh = ((x + lean) * z, (1 - h) * z), ((x - w / 2) * z, (1 - h * .72) * z), ((x + w / 2) * z, (1 - h * .7) * z), Image.new('RGBA', (z, z))
+            d = ImageDraw.Draw(sh)
+            mid = ((x + w * .1) * z, (1 - h * .62) * z)
+            d.polygon([tip, l, ((x - w * .4) * z, z), (mid[0], z), mid], fill=(190, 235, 255, 150))
+            d.polygon([tip, mid, (mid[0], z), ((x + w * .4) * z, z), r], fill=(70, 140, 215, 170))
+            d.line([tip, mid, (mid[0], z)], fill=(240, 252, 255, 210), width=max(1, z // 160))
+            im.paste(sh, (0, 0), sh)
+        return im
+    if kind == 'night':
+        im = fade((8, 10, 34), (28, 34, 88), (84, 74, 140))
+        d = ImageDraw.Draw(im)
+        for _ in range(90):
+            x, y, r = rnd.random() * z, rnd.random() * z * .7, rnd.uniform(.4, 1.5) * z / 256
+            d.ellipse((x - r, y - r, x + r, y + r), fill=(rnd.randint(190, 255),) * 2 + (255,))
+        glow(im, .76, .24, .26, (190, 205, 255), 130)
+        ImageDraw.Draw(im).ellipse((.63 * z, .11 * z, .89 * z, .37 * z), fill=(236, 240, 255))
+        hills(im, .72, .1, (30, 30, 70))
+        hills(im, .85, .07, (14, 15, 40))
+        return im
+    if kind == 'sunset':
+        im = fade((70, 40, 105), (205, 85, 85), (250, 170, 85), (255, 220, 150))
+        glow(im, .28, .56, .3, (255, 240, 190), 210)
+        ImageDraw.Draw(im).ellipse((.18 * z, .46 * z, .38 * z, .66 * z), fill=(255, 246, 215))
+        hills(im, .7, .06, (178, 92, 72))
+        hills(im, .83, .05, (112, 54, 62))
+        return im
+    if kind == 'forest':
+        im = fade((26, 66, 48), (66, 122, 70), (150, 185, 100))
+        glow(im, .5, .3, .4, (232, 248, 175), 150)
+        for depth, col in ((.35, (52, 98, 62)), (.7, (30, 68, 48)), (1, (15, 40, 32))):
+            d = ImageDraw.Draw(im)
+            for _ in range(5):
+                x, w = rnd.random() * z, z * .035 * (1 + depth)
+                if depth == 1 and .25 * z < x < .75 * z:
+                    x = x - .5 * z if x > .5 * z else x + .5 * z
+                d.polygon([(x - w * .6, 0), (x + w * .6, 0), (x + w, z), (x - w, z)], fill=col)
+            im = im.filter(ImageFilter.GaussianBlur(z / 256 * (1 - depth) * 3))
+        glow(im, .5, .32, .3, (240, 250, 190), 90)
+        return im
+    if kind == 'map':
+        im = fade((226, 203, 158), (214, 186, 136), (196, 164, 112))
+        d, ink = ImageDraw.Draw(im), (150, 112, 66)
+        for i in range(1, 6):
+            d.line((i * z / 6, 0, i * z / 6, z), fill=(200, 172, 124))
+            d.line((0, i * z / 6, z, i * z / 6), fill=(200, 172, 124))
+        for cx, cy, r in ((.16, .3, .2), (.86, .66, .26), (.78, .1, .13)):   # coasts
+            pts = []
+            for i in range(26):
+                a, q = i / 26 * 6.2832, r * rnd.uniform(.78, 1.15)
+                pts.append(((cx + q * math.cos(a)) * z, (cy + q * math.sin(a)) * z))
+            d.polygon(pts, fill=(188, 156, 104))
+            d.line(pts + pts[:1], fill=ink, width=max(1, z // 130), joint='curve')
+        x, y, r = .14 * z, .83 * z, .1 * z   # compass
+        for i in range(8):
+            a, q = i * math.pi / 4, r * (1 if i % 2 == 0 else .55)
+            d.polygon([(x + q * math.cos(a), y + q * math.sin(a)), (x + r * .18 * math.cos(a + 1.2), y + r * .18 * math.sin(a + 1.2)),
+                       (x + r * .18 * math.cos(a - 1.2), y + r * .18 * math.sin(a - 1.2))], fill=ink)
+        return im
+    return fade((58, 60, 70), (32, 33, 40))   # dark
+
+
+def finish(r, f, back, edge, z=320):
+    """The portrait: the cut-out r['cut'] (or the plain picture) in frame f, on a background, with a border."""
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+    if not r['cut']:
+        back = 'game'
+    if back == 'game':
+        im = cutout(r['im'].convert('RGB'), *f, z).convert('RGBA')
+    else:
+        who = cutout(r['cut'], *f, z)
+        if back == 'clear':
+            im = who
+        else:
+            im = scenery(back, z).convert('RGBA')
+            # a soft shadow lifts him off the background
+            sh = Image.new('L', (z, z))
+            sh.paste(who.getchannel('A').filter(ImageFilter.GaussianBlur(z / 40)).point(lambda v: v * 9 // 20), (0, z // 80))
+            im.paste((0, 0, 0, 255), (0, 0), sh)
+            im.alpha_composite(who)
+    if edge == 'none' or edge not in EDGES:
+        return im
+    # drawn four times as large, for smooth corners
+    k, w, rad = 4, z * 4 // 26, z * 4 // 14
+    big = z * k
+    cols = {'gold': ('#5c3d0c', '#f7d774', '#b8842a'), 'silver': ('#3c4048', '#f2f4f8', '#8d95a3'),
+            'blue': ('#0d2350', '#8fdcff', '#2f74c8'), 'red': ('#3a0710', '#f08a86', '#a11f30')}[edge]
+    ring = Image.new('RGBA', (big, big))
+    d = ImageDraw.Draw(ring)
+    for inset, col in ((0, cols[0]), (w * .14, cols[2]), (w * .34, cols[1]), (w * .62, cols[2]), (w * .86, cols[0])):
+        i = int(inset)
+        d.rounded_rectangle((i, i, big - 1 - i, big - 1 - i), max(2, rad - i), fill=col)
+    d.rounded_rectangle((w, w, big - 1 - w, big - 1 - w), max(2, rad - w), fill=(0, 0, 0, 0))
+    ring = ring.resize((z, z), Image.Resampling.LANCZOS)
+    mask = Image.new('L', (big, big))
+    ImageDraw.Draw(mask).rounded_rectangle((2, 2, big - 3, big - 3), rad, fill=255)
+    im.putalpha(ImageChops.darker(im.getchannel('A'), mask.resize((z, z), Image.Resampling.LANCZOS)))
+    im.alpha_composite(ring)
+    return im
+
+
 def sheet(pics, s=360):
     """Up to four pictures, numbered, two by two."""
     from PIL import Image, ImageDraw, ImageFont
@@ -1647,8 +1785,9 @@ def make_bot(cfg, game):
                             c = self.state['frame'][n]
                             r = pics[c['i']]
                             x, y, z = r['frame']
-                            if r['sure'] and (r['cut'] or c['bg']):
-                                self.keep_portrait(n, cutout(r['im'] if c['bg'] else r['cut'], x + c['dx'] * z, y + c['dy'] * z, c['z'] * z, 256))
+                            back, edge = c.get('back', 'game' if c.get('bg') else 'crystal'), c.get('edge', 'gold')
+                            if r['sure'] and (r['cut'] or back == 'game'):
+                                self.keep_portrait(n, finish(r, [x + c['dx'] * z, y + c['dy'] * z, c['z'] * z], back, edge))
                             else:
                                 why = 'not made out'
                         log.info('portrait of %s: %s', n, why or 'taken')
@@ -1673,12 +1812,14 @@ def make_bot(cfg, game):
             if not pics:
                 await it.edit_original_response(content='No portrait, kupo: %s.' % why)
                 return
-            self.picks[name] = {'pics': pics, 'i': None, 'f': None, 'bg': False}
+            c = self.state.get('frame', {}).get(name, {})   # the look you chose last
+            back, edge = c.get('back', 'crystal'), c.get('edge', 'gold')
+            self.picks[name] = {'pics': pics, 'i': None, 'f': None, 'back': back, 'edge': edge}
             v = discord.ui.View(timeout=None)
             for i in range(4):
                 v.add_item(discord.ui.Button(label=str(i + 1), style=discord.ButtonStyle.primary, custom_id=cid(name, 'p%d' % (i + 1))))
-            await it.edit_original_response(content='Which one, kupo? You can move and zoom it next.' + ('' if any(r['cut'] for r in pics) else '\n-# The background could not be taken out this time.'), attachments=[discord.File(png(sheet(
-                [cutout(r['cut'] or r['im'], *r['frame'], 360) for r in pics])), 'portraits.png')], view=v)
+            await it.edit_original_response(content='Which one, kupo? Next you can move it and choose its background and border.' + ('' if any(r['cut'] for r in pics) else '\n-# The background could not be taken out this time.'), attachments=[discord.File(png(sheet(
+                [finish(r, r['frame'], back, edge, 360) for r in pics])), 'portraits.png')], view=v)
 
         async def frame_portrait(self, it, name, pick=None, do=None):
             """After the choice: move and zoom until it is right, then save."""
@@ -1688,8 +1829,11 @@ def make_bot(cfg, game):
                 return
             if do == 'n':
                 pick = ((k['i'] or 0) + 1) % 4
-            if do == 'b':
-                k['bg'] = not k['bg']
+            chosen = str(((it.data or {}).get('values') or [''])[0])
+            if do == 'back' and chosen in BACKS:
+                k['back'] = chosen
+            elif do == 'edge' and chosen in EDGES:
+                k['edge'] = chosen
             if pick is not None or k['i'] is None:
                 # another picture keeps the framing you had, as far from the head as before
                 new = k['pics'][pick or 0]['frame']
@@ -1700,10 +1844,10 @@ def make_bot(cfg, game):
                     k['f'] = [new[0] + k['f'][0] - o[0], new[1] + k['f'][1] - o[1], k['f'][2]]
                 k['i'] = pick or 0
             r, f = k['pics'][k['i']], k['f']
-            im = r['cut'] if r['cut'] and not k['bg'] else r['im']
-            if do in ('u', 'd', 'l', 'r'):
-                f[0] += {'l': -.12, 'r': .12}.get(do, 0) * f[2]
-                f[1] += {'u': -.12, 'd': .12}.get(do, 0) * f[2]
+            im = r['im']
+            if do in ('u', 'd', 'l', 'r'):   # the arrows move him inside the border
+                f[0] += {'l': .08, 'r': -.08}.get(do, 0) * f[2]
+                f[1] += {'u': .08, 'd': -.08}.get(do, 0) * f[2]
             elif do in ('+', '-'):
                 z = f[2] * (.8 if do == '+' else 1.25)
                 z = max(40, min(z, im.width, im.height))
@@ -1711,23 +1855,28 @@ def make_bot(cfg, game):
                 f[2] = z
             f[0] = max(f[2] / 2, min(f[0], im.width - f[2] / 2))
             f[1] = max(0, min(f[1], im.height - f[2]))
-            pic = cutout(im, *f, 256)
+            pic = await asyncio.to_thread(finish, r, f, k['back'], k['edge'])
             if do == 's':
                 self.keep_portrait(name, pic)
                 if r['sure']:   # the automatic ones for other jobs copy this framing
                     x, y, z = r['frame']
-                    self.state.setdefault('frame', {})[name] = {'i': k['i'], 'dx': (f[0] - x) / z, 'dy': (f[1] - y) / z, 'z': f[2] / z, 'bg': im is r['im']}
+                    self.state.setdefault('frame', {})[name] = {'i': k['i'], 'dx': (f[0] - x) / z, 'dy': (f[1] - y) / z, 'z': f[2] / z, 'back': k['back'], 'edge': k['edge']}
                     save_json(STATE, self.state)
                 self.picks.pop(name, None)
                 await it.response.edit_message(content='Saved. It will be on the card in a moment, kupo!', attachments=[], view=None)
                 return
             v = discord.ui.View(timeout=None)
             for row, group in enumerate(((('⬆️ Up', 'u'), ('⬇️ Down', 'd'), ('⬅️ Left', 'l'), ('➡️ Right', 'r')),
-                                         (('Closer', '+'), ('Wider', '-'), ('Next picture', 'n'), ('Background', 'b'), ('Save', 's')))):
+                                         (('Closer', '+'), ('Wider', '-'), ('Next picture', 'n'), ('Save', 's')))):
                 for label, a in group:
                     v.add_item(discord.ui.Button(label=label, custom_id=cid(name, 'k:' + a), row=row,
                                                  style=discord.ButtonStyle.success if a == 's' else discord.ButtonStyle.secondary))
-            await it.response.edit_message(content='Picture %d. Move the frame until it looks right, kupo.' % (k['i'] + 1),
+            for row, (what, act, all_, now) in enumerate((('Background', 'back', BACKS, k['back'] if r['cut'] else 'game'), ('Border', 'edge', EDGES, k['edge'])), 2):
+                sel = discord.ui.Select(custom_id=cid(name, 'k:' + act), row=row, disabled=act == 'back' and not r['cut'])
+                for key, label in all_.items():
+                    sel.add_option(label='%s: %s' % (what, label), value=key, default=key == now)
+                v.add_item(sel)
+            await it.response.edit_message(content='Picture %d. The arrows move the character inside the border, kupo.' % (k['i'] + 1),
                                            attachments=[discord.File(png(pic), 'portrait.png')], view=v)
 
         async def update_bridge(self, it, name):
