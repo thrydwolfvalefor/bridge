@@ -66,10 +66,13 @@ v1.8.2 (Mark, 12-30: commands go to the PC, whoever is logged in): the bot only.
 v1.8.3 (Mark, 12-30: GH full, ML smart and ML login run at once): the bot only.
 v1.9.0 (Mark, 12-30: a portrait by itself for every mule, right after its login): bridge portrait
 fast = shorter stops, half way round first (the camera starts behind you).
+v1.9.1 (Mark, 12-30: "bridge needs to pause ML so that it can get its screenshots"): the first
+/logout of a character without a portrait (MuleLogger's or yours) waits until the pictures are
+taken, 16 s at most, then Bridge sends it. Only while the bot runs.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.9.0'
+_addon.version = '1.9.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -356,6 +359,49 @@ end)
 -- v1.6.0: the portrait. The camera can't be moved from here, so you turn on the spot: four
 -- screenshots a quarter turn apart, then back. The bot finds you in them (you are what changes).
 -- ---------------------------------------------------------------------------
+local H = {}   -- v1.9.1: the /logout being held: from, started; go = when Bridge sent its own
+local function let_go(why)
+    if not H.from then return end
+    H.from, H.started, H.go = nil, nil, os.clock()
+    out('portrait: logging out now' .. (why and ' (' .. why .. ')' or ''))
+    windower.send_command('input /logout')
+end
+local function wants_portrait()
+    local p, me = windower.ffxi.get_player(), windower.ffxi.get_mob_by_target('me')
+    if not (p and me and me.x) or p.status ~= 0 or D.fight or B.shooting then return nil end
+    local job = tostring(p.main_job or '')
+    if H.done == p.name .. '|' .. job then return nil end
+    -- the bot writes this every few seconds: the time, then who not to wait for
+    local f = io.open(DIR .. 'portrait_bot.txt', 'r')
+    if not f then return nil end
+    local at, skip = tonumber(f:read('*l') or ''), f:read('*a') or ''
+    f:close()
+    if not at or math.abs(os.time() - at) > 20 or ('\n' .. skip:gsub('\r', '') .. '\n'):find('\n' .. p.name .. '|' .. job .. '\n', 1, true) then return nil end
+    for _, fn in ipairs({p.name .. '_' .. job, p.name}) do
+        local g = io.open(DIR .. 'portraits/' .. fn .. '.png', 'rb')
+        if g then g:close(); return nil end
+    end
+    return p.name, job
+end
+windower.register_event('outgoing text', function(text)
+    if not tostring(text):lower():match('^%s*/logout%s*$') then return end
+    if H.from then return true end   -- asked again while it waits
+    if H.go and os.clock() - H.go < 4 then   -- the first one is Bridge's own; a second would cancel it
+        if H.sent then return true end
+        H.sent = true
+        return
+    end
+    local n, job = wants_portrait()
+    if not n then return end
+    H.from, H.sent, H.done = os.clock(), nil, n .. '|' .. job
+    B.t_in = 0
+    local f = io.open(DIR .. 'portrait_ask.txt', 'w')
+    if f then f:write(os.time() .. '|' .. n .. '|' .. job .. '\n'); f:close() end
+    windower.add_to_chat(207, '[Bridge] A portrait of ' .. n .. ' first, then the logout.')
+    return true
+end)
+windower.register_event('logout', function() H = {} end)
+
 function B.portrait(files, fast)
     local p, me = windower.ffxi.get_player(), windower.ffxi.get_mob_by_target('me')
     local why = not (p and me and me.x) and 'not in the game yet'
@@ -364,8 +410,9 @@ function B.portrait(files, fast)
         or D.fight and 'in a fight'
         or os.clock() - (D.walk or -99) < 3 and 'walking'
         or nil
-    if why then out('portrait: not now (' .. why .. ')'); return end
+    if why then out('portrait: not now (' .. why .. ')'); let_go(why); return end
     B.shooting = true
+    H.started = H.from and true
     local f0, x, y = me.facing or 0, me.x, me.y
     out('portrait: started')
     coroutine.schedule(function()
@@ -381,6 +428,7 @@ function B.portrait(files, fast)
         if ok then windower.ffxi.turn(f0) end
         B.shooting = nil
         out(ok and 'portrait: done' or 'portrait: stopped (you moved)')
+        if H.from then coroutine.sleep(0.5); let_go() end
     end, 0)
 end
 
@@ -721,9 +769,10 @@ windower.register_event('prerender', function()
         dps_tick(math.min(now - (B.t_last or now), 5))
         B.t_dps, B.t_last = now + 1, now
     end
+    if H.from and now - H.from > (H.started and 16 or 6) then let_go('the pictures took too long') end
     if now >= B.t_st then B.t_st = now + 5; write_status() end
     if not B.busy and now >= B.t_in then
-        B.t_in = now + 2
+        B.t_in = now + (H.from and 0.3 or 2)
         local lines, p = read_inbox()
         if lines then run(lines, p) end
     end

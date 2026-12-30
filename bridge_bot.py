@@ -1571,7 +1571,7 @@ def make_bot(cfg, game):
             self.ledger, self.next_save = Ledger(self.state), 0
             self.restart = self.updating = False
             self.up, self.picks, self.tries, self.camera = {}, {}, {}, asyncio.Lock()
-            self.on, self.ticked, self.shoot, self.last_on, self.fails = {}, False, set(), None, {}
+            self.on, self.shoot, self.last_on, self.fails, self.no_window = {}, set(), None, {}, 0
             self.mtime = os.path.getmtime(__file__)
             self.exit_code = 0
 
@@ -1581,6 +1581,7 @@ def make_bot(cfg, game):
             self.invite = discord.utils.oauth_url(app.id, scopes=('bot',), permissions=discord.Permissions(
                 view_channel=True, send_messages=True, embed_links=True, read_message_history=True))
             self.job = asyncio.create_task(self.loop_())
+            self.ear = asyncio.create_task(self.asked_())
 
         def tell(self, s):   # the console, once per change
             if s != self.said:
@@ -1606,6 +1607,35 @@ def make_bot(cfg, game):
                     return None
                 self.tell('Showing cards in #%s on %s.' % (c.name, c.guild.name))
             return c
+
+        async def asked_(self):
+            """Bridge holds a /logout for a character without a portrait and asks for it here."""
+            p, old = os.path.join(game.data, 'portrait_ask.txt'), None
+            while not self.is_closed():
+                try:
+                    with open(p, encoding='ascii', errors='replace') as f:
+                        l = f.read().strip()
+                except OSError:
+                    l = ''
+                m = re.fullmatch(r'(\d+)\|([A-Za-z]+)\|([A-Z]+)', l)
+                if m and l != old and abs(time.time() - int(m.group(1))) < 6 and not self.camera.locked():
+                    self.shoot_now(m.group(2), m.group(3))
+                old = l
+                await asyncio.sleep(0.3)
+
+        def shoot_now(self, n, job):
+            t = asyncio.create_task(self.auto_portrait(n, job, self.fails.get((n, job), 0) >= 2))
+            self.shoot.add(t)
+            t.add_done_callback(self.shoot.discard)
+
+        def beat(self, now):
+            """Tells Bridge that the bot takes portraits, and for whom it has given up."""
+            if cfg['auto_portrait'] and PIL_OK and now >= self.no_window:
+                try:
+                    with open(os.path.join(game.data, 'portrait_bot.txt'), 'w') as f:
+                        f.write('%d\n' % now + ''.join('%s|%s\n' % k for k, v in self.fails.items() if v >= 6))
+                except OSError:
+                    pass
 
         async def loop_(self):
             await self.wait_until_ready()
@@ -1919,16 +1949,16 @@ def make_bot(cfg, game):
             self.next_cards = 0
 
         def maybe_portrait(self, st, now):
-            """Anyone on this PC without a portrait (for this job) gets one by itself, best right after
-            the login: the character stands still, the camera is behind it and nothing runs yet."""
-            first = not self.ticked
-            self.ticked = True
+            """Anyone on this PC without a portrait (for this job) gets one by itself, once the character
+            has stood still for a minute. MuleLogger's characters rarely do: Bridge holds their
+            /logout instead and asks for the picture (asked_)."""
+            self.beat(now)
             for n, s in st.items():
                 if age(s, now) > FRESH or not s.get('pos'):
                     continue
                 o = self.on.get(n)
-                if not o or s['updated'] - o['seen'] > 20:   # just logged in (unless the bot has just started)
-                    o = self.on[n] = {'from': 0 if first else now, 'pos': None, 'still': now}
+                if not o or s['updated'] - o['seen'] > 20:   # just logged in
+                    o = self.on[n] = {'pos': None, 'still': now}
                     self.tries.pop(n, None)
                 o['seen'] = s['updated']
                 if s['pos'] != o['pos'] or s.get('activity') != 'standing':
@@ -1946,23 +1976,22 @@ def make_bot(cfg, game):
                 own = os.path.isfile(os.path.join(PORTRAITS, n + '.png'))   # his own picture
                 if own:
                     continue
-                here = now - o['from']
-                if not (5 <= here <= 25 or now - o['still'] >= 60 and s.get('idle', 0) >= 60):
+                if now - o['still'] < 60 or s.get('idle', 0) < 60:
                     continue
                 tried, last = self.tries.get(n, (0, 0))
                 bad = self.fails.get((n, job.group(0)), 0)   # pictures that could not be used
-                if tried >= 4 or bad >= 6 or now - last < (12 if here <= 25 else 300):
+                if tried >= 4 or bad >= 6 or now - last < 300:
                     continue
                 self.tries[n] = (tried + 1, now)
-                t = asyncio.create_task(self.auto_portrait(n, job.group(0), bad >= 2))
-                self.shoot.add(t)
-                t.add_done_callback(self.shoot.discard)
+                self.shoot_now(n, job.group(0))
                 return
 
         async def auto_portrait(self, n, job, lenient):
             """Four quick pictures, the one with the face, your last background and border, saved."""
             try:
                 im, why = await self.window(n)   # minimized: don't turn him for nothing
+                if not im:
+                    self.no_window = time.time() + 300   # Bridge holds no logout for that long
                 pics, why = await self.turns(n, True) if im else (None, why)
                 if pics:
                     look = self.state.get('frame', {}).get(n) or {}
