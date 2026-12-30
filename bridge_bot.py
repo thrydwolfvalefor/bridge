@@ -43,7 +43,7 @@ QUIET = 300         # s without alerts for a character after a command from Disc
 EXIT_SETUP, EXIT_RESTART = 3, 75
 
 # "farm": "di" starts the Domain Invasion farm, "home" warps home,
-# "stockup" buys supplies (all ask first when a farm is running).
+# "stockup" buys supplies, "fight" is aa fight (all ask first when a farm is running).
 # {farm} = the last farm AA reported (or the last "aa farm ..." sent from Discord).
 # "show": farm / party / gear answer from the status files without sending anything to the game;
 # screen and portrait take screenshots; update loads and updates the addons.
@@ -56,8 +56,9 @@ BUTTONS = [
     # fighting
     {'label': 'Farm DI', 'style': 'green', 'farm': 'di', 'row': 0},
     {'label': 'Restart farm', 'style': 'green', 'commands': ['lua r autoattack', 'wait 8', 'aa farm {farm}'], 'row': 0},
-    {'label': 'Stop AA', 'style': 'red', 'commands': ['aa stop'], 'row': 0},
-    {'label': 'Reload AA', 'style': 'grey', 'commands': ['lua r autoattack'], 'row': 0},
+    {'label': 'AA fight', 'style': 'green', 'farm': 'fight', 'row': 0},
+    {'label': 'AA stop', 'style': 'red', 'commands': ['aa stop'], 'row': 0},
+    {'label': 'AA reload', 'style': 'grey', 'commands': ['lua r autoattack'], 'row': 0},
     # the character
     {'label': 'Inventory', 'style': 'blue', 'show': 'inventory', 'row': 1},
     {'label': 'Gear', 'style': 'blue', 'show': 'gear', 'row': 1},
@@ -2205,7 +2206,7 @@ def make_bot(cfg, game):
                         return
                     i = keys.index(act[2:])
                     b = buttons[i]
-                    if (b.get('farm') in ('di', 'stockup') or any('{farm}' in c for c in b.get('commands', ()))) and own and name not in own:
+                    if (b.get('farm') in ('di', 'stockup', 'fight') or any('{farm}' in c for c in b.get('commands', ()))) and own and name not in own:
                         await it.response.send_message('%s is not one of your farmers, kupo. If you mean it, type it in Command….' % name, ephemeral=True)
                         return
                     if b.get('show') == 'farm':
@@ -2216,6 +2217,8 @@ def make_bot(cfg, game):
                         await self.farm_di(it, name, i, yes)
                     elif b.get('farm') == 'home':
                         await self.leave_farm(it, to, i, yes, 'aa warp', 'warp home')
+                    elif b.get('farm') == 'fight':
+                        await self.leave_farm(it, name, i, yes, 'aa fight', 'start aa fight')
                     elif b.get('farm') == 'stockup':
                         await self.leave_farm(it, name, i, yes, 'aa buy stockup', 'go shopping')
                     elif b.get('farm') == 'update_aa':

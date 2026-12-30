@@ -102,10 +102,11 @@ v1.14.1 (Mark, 12-30: "updated 4 seconds ago" under the name): the bot only.
 v1.15.0 (Mark, 12-30: GearSwap for every character, MuleLogger on Shadowhammer's PCs): both are watched,
 loaded and updated like the others.
 v1.15.1 (Mark, 12-30): GearSwap after AutoAttack, before FindAll.
+v1.15.2 (Mark, 12-30: an AA fight button; AA stop and AA reload named like the commands): the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.15.1'
+_addon.version = '1.15.2'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
