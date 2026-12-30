@@ -93,10 +93,11 @@ v1.13.1 (Mark, 12-30: AutoAttack's version at the bottom of the card): the bot o
 v1.13.2 (Mark, 12-30: the GitHub version was older than the installed one): the bot only.
 v1.13.3 (Mark, 12-30: "it tried to send a shutdown command before the garden fully loaded"): waits until
 he can act; when the game refuses /shutdown it is sent again after 5 s (was 60 s).
+v1.13.4 (Mark, 12-30: a portrait for each job): a missing one 20 s after a job change; the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.13.3'
+_addon.version = '1.13.4'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

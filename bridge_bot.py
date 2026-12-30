@@ -2325,6 +2325,12 @@ def make_bot(cfg, game):
                     o = self.on[n] = {'pos': None, 'still': now}
                     self.tries.pop(n, None)
                 o['seen'] = s['updated']
+                job = re.match(r'[A-Z]+', str(s.get('job') or ''))
+                if job and job.group(0) != o.get('job'):   # changed jobs: the new gear goes on first, then 20 s are enough
+                    if o.get('job'):
+                        o['still'], o['wait'] = now, 20
+                        self.tries.pop(n, None)
+                    o['job'] = job.group(0)
                 if s['pos'] != o['pos'] or s.get('activity') != 'standing':
                     o['pos'], o['still'] = s['pos'], now
             if not cfg['auto_portrait'] or not PIL_OK or self.camera.locked():
@@ -2340,7 +2346,7 @@ def make_bot(cfg, game):
                 own = os.path.isfile(os.path.join(PORTRAITS, n + '.png'))   # his own picture
                 if own:
                     continue
-                if now - o['still'] < 60 or s.get('idle', 0) < 60:
+                if now - o['still'] < o.get('wait', 60) or s.get('idle', 0) < 60:
                     continue
                 tried, last = self.tries.get(n, (0, 0))
                 bad = self.fails.get((n, job.group(0)), 0)   # pictures that could not be used
@@ -2399,13 +2405,14 @@ def make_bot(cfg, game):
             await it.response.defer(ephemeral=True, thinking=True)
             if not Cutter.there():
                 await it.edit_original_response(content='The first time takes a few minutes: getting the background remover (about 40 MB). Stand still, kupo...')
+            job = (game.statuses().get(name) or {}).get('job')   # the one in the pictures, whatever he is when you save
             pics, why = await self.portraits(name)
             if not pics:
                 await it.edit_original_response(content='No portrait, kupo: %s.' % why)
                 return
             c = self.state.get('frame', {}).get(name) or self.state.get('look') or {}   # the look you chose last
             back, edge = c.get('back', 'crystal'), c.get('edge', 'gold')
-            self.picks[name] = {'pics': pics, 'i': None, 'f': None, 'back': back, 'edge': edge, 'light': c.get('light', 0)}
+            self.picks[name] = {'job': job, 'pics': pics, 'i': None, 'f': None, 'back': back, 'edge': edge, 'light': c.get('light', 0)}
             v = discord.ui.View(timeout=None)
             for i in range(4):
                 v.add_item(discord.ui.Button(label=str(i + 1), style=discord.ButtonStyle.primary, custom_id=cid(name, 'p%d' % (i + 1))))
@@ -2450,7 +2457,7 @@ def make_bot(cfg, game):
             f[1] = max(0, min(f[1], im.height - f[2]))
             pic = await asyncio.to_thread(finish, r, f, k['back'], k['edge'], 320, k['light'])
             if do == 's':
-                self.keep_portrait(name, pic)
+                self.keep_portrait(name, pic, k.get('job'))
                 if r['sure']:   # the automatic ones for other jobs copy this framing
                     x, y, z = r['frame']
                     self.state.setdefault('frame', {})[name] = {'i': k['i'], 'dx': (f[0] - x) / z, 'dy': (f[1] - y) / z, 'z': f[2] / z, 'back': k['back'], 'edge': k['edge'], 'light': k['light']}
