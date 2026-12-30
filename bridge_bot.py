@@ -1194,7 +1194,9 @@ def make_bot(cfg, game):
     def cut(s, n):
         return s if len(s) <= n else s[:n - 1] + '…'
 
-    def card(name, s, now):
+    def card(name, s, now, pic=False):
+        """The embeds of a card. A picture in the corner narrows every line of its embed, so with a
+        portrait the name lines get an embed of their own and the rest keeps the full width."""
         s = s or {}
         on = bool(s) and age(s, now) <= FRESH
         dead = s.get('status') == 'dead'
@@ -1203,11 +1205,18 @@ def make_bot(cfg, game):
         e.set_footer(text=foot(s))
         if not s:
             e.description = '**%s**\nNot seen yet, kupo.' % name
-            return e
+            return [e]
         f = farm_info(s, now)
         head, says_where = headline(s, f, on, now, cfg)
         # bold, not a title or headings: Discord puts a gap after those. Then one empty line.
-        top = ['**%s**' % x for x in (name, job_line(s), cut(head, 120)) if x] + ['']
+        top = ['**%s**' % x for x in (name, job_line(s), cut(head, 120)) if x]
+        cards = [e]
+        if pic:
+            h = discord.Embed(colour=col, description='\n'.join(top))
+            h.set_thumbnail(url='attachment://portrait.png')
+            cards, top = [h, e], []
+        else:
+            top.append('')
         act = s.get('activity') or {'engaged': 'fighting', 'idle': 'standing', 'event': 'talking', 'mount': 'riding', 'chocobo': 'riding'}.get(s.get('status'), str(s.get('status')))
         icon = {'fighting': '⚔️', 'dead': '💀', 'resting': '🏕️', 'riding': '🐤', 'talking': '💬', 'walking': '🚶'}.get(act, '🧍')
         if on:
@@ -1233,14 +1242,14 @@ def make_bot(cfg, game):
         if text != 'Nothing is running.':
             e.add_field(name=cut(t, 250), value=cut(text, 1000), inline=False)
         if not on:
-            return e
+            return cards
         bag = '🎒 %s\nPrism Powder %s\nSilent Oil %s' % (s.get('inventory'), s.get('prism_powder'), s.get('silent_oil'))
         if cfg['show_gil']:
             bag += '\nGil {:,}'.format(int(s.get('gil') or 0))
         e.add_field(name='Bags', value=bag)
         if s.get('party'):
             e.add_field(name='Party', value=cut(party_line(s['party']), 1000))
-        return e
+        return cards
 
     def cid(name, act):
         return 'bridge|%s|%s|%s' % (PC, name, act)
@@ -1420,12 +1429,10 @@ def make_bot(cfg, game):
                         await self.alert(text[:1900], pics=pics)
 
         async def show(self, slot, name, s, now):
-            e = card(name, s, now)
             pic = self.pic(name, s)
             stamp = (pic, os.path.getmtime(pic)) if pic else None
-            if pic:
-                e.set_thumbnail(url='attachment://portrait.png')
-            d = e.to_dict(), stamp
+            e = card(name, s, now, bool(pic))
+            d = [x.to_dict() for x in e], stamp
             # the picture goes up only when it is new; an edit without it keeps the one there
             files = {} if self.up.get(slot) == stamp else {'attachments': [discord.File(pic, 'portrait.png')] if pic else []}
             mid = self.state['cards'].get(slot)
@@ -1433,12 +1440,12 @@ def make_bot(cfg, game):
                 return
             if mid:
                 try:
-                    await self.chan.get_partial_message(mid).edit(embed=e, view=controls(name), **files)
+                    await self.chan.get_partial_message(mid).edit(embeds=e, view=controls(name), **files)
                     self.shown[slot], self.up[slot] = d, stamp
                     return
                 except discord.NotFound:
                     pass
-            m = await self.chan.send(embed=e, view=controls(name), silent=True, files=[discord.File(pic, 'portrait.png')] if pic else [])
+            m = await self.chan.send(embeds=e, view=controls(name), silent=True, files=[discord.File(pic, 'portrait.png')] if pic else [])
             self.state['cards'][slot], self.shown[slot], self.up[slot] = m.id, d, stamp
             save_json(STATE, self.state)
 
