@@ -1173,15 +1173,15 @@ def make_bot(cfg, game):
         on = bool(s) and age(s, now) <= FRESH
         dead = s.get('status') == 'dead'
         col = 0x747F8D if not on else 0xD83C3E if dead else 0x3BA55D
-        e = discord.Embed(title=name, colour=col)
+        e = discord.Embed(colour=col)
         e.set_footer(text=PC + (' · Bridge v%s' % s['version'] if s and s.get('version') else ''))
         if not s:
-            e.description = 'Not seen yet, kupo.'
+            e.description = '**%s**\nNot seen yet, kupo.' % name
             return e
         f = farm_info(s, now)
         head, says_where = headline(s, f, on, now, cfg)
-        # bold, not headings: Discord puts a gap around each heading, and this is to be as tall as the portrait
-        top = ['**%s**' % x for x in (job_line(s), cut(head, 120)) if x]
+        # bold, not a title or headings: Discord puts a gap after those. Then one empty line.
+        top = ['**%s**' % x for x in (name, job_line(s), cut(head, 120)) if x] + ['']
         act = s.get('activity') or {'engaged': 'fighting', 'idle': 'standing', 'event': 'talking', 'mount': 'riding', 'chocobo': 'riding'}.get(s.get('status'), str(s.get('status')))
         icon = {'fighting': '⚔️', 'dead': '💀', 'resting': '🏕️', 'riding': '🐤', 'talking': '💬', 'walking': '🚶'}.get(act, '🧍')
         if on:
@@ -1191,7 +1191,7 @@ def make_bot(cfg, game):
                 d.append('🌀 Abyssea: **%d min** left (until <t:%d:t>)' % (left // 60, s['visitant_end']))
             v = '❤️ %s%%' % s.get('hpp')
             if s.get('max_mp'):
-                v += '  🔮 %s%%' % s.get('mpp')
+                v += '  🪄 %s%%' % s.get('mpp')
             d.append(v + '  ⚡ %s TP' % s.get('tp'))
             t = s.get('target')
             if t and act == 'fighting' and t.get('name') != name:
@@ -1820,7 +1820,7 @@ def make_bot(cfg, game):
             s = game.statuses().get(name) or {}
             e = discord.Embed(title='%s - party & buffs' % name, colour=0x3BA55D)
             rows = ['**%s** %s' % (p.get('name'), '(another zone)' if p.get('away') else '💀' if not p.get('hpp') else
-                                   '❤️ %s%%  🔮 %s%%  ⚡ %s' % (p['hpp'], p.get('mpp'), p.get('tp'))) for p in s.get('party') or []]
+                                   '❤️ %s%%  🪄 %s%%  ⚡ %s' % (p['hpp'], p.get('mpp'), p.get('tp'))) for p in s.get('party') or []]
             e.add_field(name='Party', value=cut('\n'.join(rows) or 'Nobody else.', 1000), inline=False)
             b = Counter(map(str, s.get('buffs') or []))
             e.add_field(name='Buffs', value=cut(', '.join(k if n == 1 else '%s x%d' % (k, n) for k, n in b.items()) or 'None.', 1000), inline=False)
