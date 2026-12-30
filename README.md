@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.5.1**
+Current version: **1.6.0**
 
 ## Install
 
@@ -30,7 +30,8 @@ By default only these commands run:
 - `aa …`, `gh …`, `ml …`, `gs …`
 - `lua r|l|u|reload|load|unload <addon>`
 - `wait <seconds>`
-- `bridge update`, `bridge update check`, `bridge status`
+- `bridge update`, `bridge update check`, `bridge status`, `bridge portrait`
+- `screenshot png` and `input /tell <name> <message>`
 
 Anything else is refused and recorded in the out file. So is any line with a `;` in it, because Windower would run what follows as a second command.
 
@@ -51,6 +52,7 @@ The status file holds:
 - `dps`: party DPS, yours, and each member's, by Scoreboard's damage rules but over the last 10 minutes of fighting, so it differs from Scoreboard's number since its last reset;
 - `aa`: what AutoAttack started (aa fight, pull, assist, or a farm), and `idle`: seconds since you were last in combat;
 - `dragons`: Domain Invasion totals as an NPC gave them (`total`, `at`), and kills `since`;
+- `gear`: item ids worn `now`, and last in `tp`, at a `ws` and `idle`;
 - `totals`: kills, EP, CP, XP and deaths since Bridge loaded;
 - `visitant_end`: when your time in Abyssea runs out (Unix time), while you have Visitant status;
 - party: name, HP%, MP% and TP;
@@ -67,7 +69,7 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags and party. Under each card are buttons: Farm DI, Farm status, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, Party & buffs, and Command… for anything else on the allow list. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags and party. Under each card are buttons: Farm DI, Farm status, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, Party & buffs, Command… for anything else on the allow list, Gear, Screenshot and New portrait. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
 **Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm beads`). If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads` do the same. While that farm runs, the card and Farm status also show your dragon totals, once an NPC has told you them: ask for your totals while Bridge is loaded. They are kept in `data/dragons_<Character>.txt`, and kills after that talk show as +N.
 
@@ -84,6 +86,8 @@ You also get a direct message from the bot when:
 | `visitant` | less than 10 min left in Abyssea |
 | `dead` | a character dies |
 | `full` | the inventory is full |
+| `tell` | someone sends the character a tell |
+| `drop` | an item on your `alert` list drops |
 | `gone`, `back` | a character is offline for 3 min, and when it returns |
 
 ### Set it up
@@ -96,6 +100,19 @@ You also get a direct message from the bot when:
 Keep the window open: the bot runs while it is open. To start it with Windows, put a shortcut to `start_bot.bat` in the folder that `shell:startup` opens.
 
 **The token is the bot's password.** It is stored in `data/bot_config.json`, which is not in the release zip or on GitHub. Never post it. If it gets out, choose Reset Token again and run `start_bot.bat setup`.
+
+### Pictures
+
+- **Portrait:** when a character has stood idle for a minute with no farm running, Bridge turns it on the spot, takes four screenshots without the Windower windows, and turns it back. The bot cuts out the head and shoulders and puts it on the card, one for each job. If it shows the wrong side, press **New portrait** and pick from the four. Stand somewhere quiet and zoom in for a sharper one. Your own picture works too: `data/portraits/<Name>_<JOB>.png` or `<Name>.png`. `auto_portrait: false` turns the automatic one off.
+- **Gear:** the equipment window as you wear it now, and as last seen in TP, at a weapon skill and idle. Augments come from findAll's gear log (`//find gear save`).
+- **Screenshot:** the game as it is now. Only this PC's own player can use it, because it shows your chat.
+
+The bot deletes the screenshots it asked for.
+
+### Tells and drops
+
+- A tell comes to you as a direct message with a **Reply** button. AutoAttack's own messages are left out.
+- In Command…, `alert <item>` tells you when that item drops into your treasure pool; `alert off <item>` stops it and `alert list` shows the list.
 
 ### Who can do what
 
@@ -118,7 +135,8 @@ In `data/bot_config.json` (restart the bot after a change):
 | `owner_allowed` | `false`: the bot's owner can't press buttons and gets no alerts here. |
 | `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |
 | `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. |
-| `summary` | When to send the morning summary, by this PC's clock (`"08:00"`; `""` for none). It covers the last 12 hours: kills, EP, CP, dragons, farmed items and deaths. |
+| `summary` | When to send the morning summary, by this PC's clock (`"08:00"`; `""` for none). It covers the last 12 hours: kills, EP, CP, dragons, farmed items and deaths, with a graph of EP/hr and DPS. |
+| `auto_portrait` | `false`: portraits only when you press New portrait. |
 | `show_gil` | `true` shows gil on the cards. |
 | `card_seconds` | How often cards are refreshed (10 at least). |
 | `buttons` | Your own buttons, in the format of `BUTTONS` in `bridge_bot.py`. |

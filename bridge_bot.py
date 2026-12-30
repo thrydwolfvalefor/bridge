@@ -11,12 +11,15 @@ with one bot (same token) or a bot each: a button is answered only by the PC tha
 """
 import asyncio
 import getpass
+import importlib
+import io
 import json
 import logging
 import os
 import platform
 import re
 import socket
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -35,7 +38,8 @@ EXIT_SETUP, EXIT_RESTART = 3, 75
 
 # "farm": "di" starts the Domain Invasion farm (asks first when another farm is running).
 # {farm} = the last farm AA reported (or the last "aa farm ..." sent from Discord).
-# "show": "farm" / "party" answer from the status files without sending anything to the game.
+# "show": farm / party / gear answer from the status files without sending anything to the game;
+# screen and portrait take screenshots.
 # "confirm": asks first. "edit": opens the command box with the text filled in.
 # Your own list: "buttons" in bot_config.json (it replaces this one; 24 at most).
 BUTTONS = [
@@ -48,17 +52,26 @@ BUTTONS = [
     {'label': 'ML smart', 'style': 'grey', 'commands': ['ml smart'], 'confirm': True},
     {'label': 'ML login', 'style': 'grey', 'edit': 'ml login '},
     {'label': 'Party & buffs', 'style': 'grey', 'show': 'party'},
+    {'label': 'Command…', 'style': 'grey', 'edit': ''},
+    {'label': 'Gear', 'style': 'blue', 'show': 'gear'},
+    {'label': 'Screenshot', 'style': 'blue', 'show': 'screen'},
+    {'label': 'New portrait', 'style': 'grey', 'show': 'portrait'},
 ]
 DEFAULTS = {
     'token': '', 'channel': 'ffxi-bridge', 'characters': [],
     'allowed_users': [],    # Discord user IDs that may press buttons, besides the bot's owner
     'owner_allowed': True,  # the bot's owner may press buttons / gets the alerts
     'alerts': True, 'alerts_off': [],   # kinds you don't want: start, item, idle, gone, back, dead, full, stop,
-                                          # visitant
+                                          # visitant, tell, drop
     'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
     'summary': '08:00',     # the morning summary DM: when, on this PC's clock ('' = none)
+    'auto_portrait': True,  # take a portrait by itself (one a job) when the character stands idle
     'show_gil': False, 'card_seconds': 15, 'buttons': None,
 }
+PORTRAITS = os.path.join(DATA, 'portraits')   # <Name>_<JOB>.png or <Name>.png; your own picture works too
+GEAR_SETS = {'now': 'Wearing now', 'tp': 'TP', 'ws': 'Weapon skill', 'idle': 'Idle'}
+NO_PIL = 'Pictures need Pillow. In the bot\'s folder run: py -3 -m pip install pillow'
+PIL_OK = True
 log = logging.getLogger('bridge')
 
 
@@ -92,7 +105,7 @@ class Game:
     """Bridge's files on this PC."""
 
     def __init__(self, data):
-        self.data, self.last = data, {}
+        self.data, self.last, self.pos, self.items = data, {}, {}, None
 
     def statuses(self):
         d = os.path.join(self.data, 'status')
@@ -115,6 +128,64 @@ class Game:
         except OSError:
             return 0
 
+    def tail(self, kind, name):
+        """New lines of tells_<name>.txt / drops_<name>.txt since the last look (nothing the first time)."""
+        p = os.path.join(self.data, '%s_%s.txt' % (kind, name))
+        try:
+            size = os.path.getsize(p)
+            pos = self.pos.get(p, size)
+            self.pos[p] = size
+            if size <= pos:
+                return []
+            with open(p, 'rb') as f:
+                f.seek(pos)
+                return [l.split('|') for l in decode(f.read(size - pos)).splitlines() if '|' in l]
+        except OSError:
+            self.pos[p] = 0
+            return []
+
+    def screens(self):
+        """The png screenshots there are: {path: time}."""
+        root, res = os.path.normpath(os.path.join(self.data, '..', '..', '..')), {}
+        for d in ('screenshots', 'Screenshots', 'screenshot'):
+            d = os.path.join(root, d)
+            if os.path.isdir(d):
+                for fn in os.listdir(d):
+                    if fn.lower().endswith('.png'):
+                        res[os.path.normcase(os.path.join(d, fn))] = os.path.getmtime(os.path.join(d, fn))
+        return res
+
+    def item_names(self):
+        """Item id -> (short name, long name), from Windower's own list, read once."""
+        if self.items is None:
+            self.items = {}
+            try:
+                with open(os.path.join(self.data, '..', '..', '..', 'res', 'items.lua'), 'rb') as f:
+                    for m in re.finditer(r'\{id=(\d+),en="((?:[^"\\]|\\.)*)"(?:.*?enl="((?:[^"\\]|\\.)*)")?', f.read().decode('utf-8', 'replace')):
+                        self.items[int(m.group(1))] = (m.group(2).replace('\\"', '"'), (m.group(3) or m.group(2)).replace('\\"', '"'))
+            except OSError:
+                self.items = None
+                return {}
+        return self.items
+
+    def augments(self, name):
+        """Item id -> augments, from findAll's gear log (//find gear save); None when you have
+        several of that item with different ones."""
+        res = {}
+        try:
+            with open(os.path.join(self.data, '..', '..', 'findAll', 'gearlog', name + '.lua'), 'rb') as f:
+                text = decode(f.read())
+        except OSError:
+            return res
+        for l in text.splitlines():
+            m = re.search(r'\bid=(\d+)', l)
+            if m:
+                a = re.search(r'augments=\{(.*?)\}', l)
+                a = [x.replace('\\"', '"') for x in re.findall(r'"((?:[^"\\]|\\.)*)"', a.group(1))] if a else []
+                i = int(m.group(1))
+                res[i] = a if i not in res or res[i] == a else None
+        return res
+
     def out_since(self, name, pos):
         try:
             with open(self._p('out', name), 'rb') as f:
@@ -125,8 +196,8 @@ class Game:
 
     def send(self, name, commands):
         os.makedirs(os.path.join(self.data, 'inbox'), exist_ok=True)
-        with open(self._p('inbox', name), 'a', newline='\n', encoding='utf-8') as f:
-            f.write('\n'.join(commands) + '\n')
+        with open(self._p('inbox', name), 'ab') as f:   # the game's own encoding (a tell)
+            f.write(('\n'.join(commands) + '\n').encode('cp932', 'replace'))
 
     def typed(self, text):
         """A typed command: no //, 'farm ...' works without aa, farm di is AA's farm beads."""
@@ -141,12 +212,13 @@ class Game:
         """Takes commands back that Bridge never read, so they can't run hours later."""
         p, block = self._p('inbox', name), '\n'.join(commands) + '\n'
         try:
-            with open(p, encoding='utf-8', newline='') as f:
+            block = block.encode('cp932', 'replace')
+            with open(p, 'rb') as f:
                 s = f.read()
             if block not in s:
                 return False
-            with open(p, 'w', newline='\n', encoding='utf-8') as f:
-                f.write(s.replace(block, '', 1))
+            with open(p, 'wb') as f:
+                f.write(s.replace(block, b'', 1))
             return True
         except OSError:
             return False
@@ -352,7 +424,12 @@ class Ledger:
 
     def __init__(self, state):
         self.hours, self.last = state.setdefault('hours', {}), state.setdefault('last', {})
+        self.samples = state.setdefault('samples', {})
         self.dirty = False
+
+    def night(self, n, now, hours=12):
+        r = [x for x in self.samples.get(n, []) if now - x[0] <= hours * 3600]
+        return r if len(r) >= 3 and any(x[1] or x[2] for x in r) else None
 
     def add(self, n, now, key, v):
         if v > 0:
@@ -375,6 +452,12 @@ class Ledger:
             if (last.get('item'), last.get('have')) != (f['item'], f['have']):
                 last.update(item=f['item'], have=f['have'])
                 self.dirty = True
+        smp = self.samples.setdefault(n, [])
+        if not smp or now - smp[-1][0] >= 600:
+            smp.append([int(now), (s.get('rates') or {}).get('ep') or 0, (s.get('dps') or {}).get('party') or 0])
+            while now - smp[0][0] > 86400:
+                smp.pop(0)
+            self.dirty = True
         if a.get('beads'):
             b = [a.get('since'), a['beads'], a.get('dragons') or 0]
             o = last.get('beads') or [None, 0, 0]
@@ -424,6 +507,168 @@ def party_line(party):
 
 def doing(a):
     return {'fight': 'aa fight', 'pull': 'aa pull', 'assist': 'aa assist', 'farm': 'aa farm'}.get(a.get('mode'), 'AutoAttack')
+
+
+# --- pictures (Pillow) ---------------------------------------------------------
+GRID = ('main', 'sub', 'range', 'ammo', 'head', 'neck', 'left_ear', 'right_ear',
+        'body', 'hands', 'left_ring', 'right_ring', 'back', 'waist', 'legs', 'feet')
+# where the item icons are in the game's files: first id, last id, file, id offset (as EquipViewer)
+ICON_DATS = ((0x0001, 0x0FFF, '118/106', -1), (0x1000, 0x1FFF, '118/107', 0), (0x2000, 0x21FF, '118/110', 0),
+             (0x2200, 0x27FF, '301/115', 0), (0x2800, 0x3FFF, '118/109', 0), (0x4000, 0x59FF, '118/108', 0),
+             (0x5A00, 0x6FFF, '286/73', 0), (0x7000, 0x73FF, '217/21', 0), (0x7400, 0x77FF, '288/80', 0))
+
+
+def icon(ffxi, item):
+    """An item's 32x32 icon out of the game's files, or None."""
+    from PIL import Image
+    for lo, hi, dat, off in ICON_DATS:
+        if lo <= item <= hi:
+            try:
+                with open(os.path.join(ffxi, 'ROM', *(dat + '.DAT').split('/')), 'rb') as f:
+                    f.seek((item - lo - off) * 0x1400 + 0x2BD)
+                    d = f.read(0x800)
+            except OSError:
+                return None
+            if len(d) < 0x800:
+                return None
+            rot = [(b % 32) * 8 + b // 32 for b in range(256)]   # the bytes are stored rotated
+            px = bytearray()
+            for b in d[0x400:]:
+                c = rot[b] * 4
+                px += bytes((rot[d[c + 2]], rot[d[c + 1]], rot[d[c]], min(255, rot[d[c + 3]] * 2)))
+            return Image.frombytes('RGBA', (32, 32), bytes(px)).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+
+
+def png(im, kind='PNG'):
+    b = io.BytesIO()
+    im.save(b, kind, **({'quality': 88} if kind == 'JPEG' else {}))
+    b.seek(0)
+    return b
+
+
+def gear_grid(ffxi, gear):
+    """The equipment window: 4 x 4 slots."""
+    from PIL import Image, ImageDraw
+    s, g = 72, 6
+    im = Image.new('RGB', (4 * s + 5 * g, 4 * s + 5 * g), '#1b2140')
+    d = ImageDraw.Draw(im)
+    for i, slot in enumerate(GRID):
+        x, y = g + (i % 4) * (s + g), g + (i // 4) * (s + g)
+        d.rounded_rectangle((x, y, x + s, y + s), 6, fill='#2b3358', outline='#5a679c', width=2)
+        ic = icon(ffxi, gear.get(slot) or 0) if ffxi and gear.get(slot) else None
+        if ic:
+            ic = ic.resize((64, 64), Image.Resampling.NEAREST)
+            im.paste(ic, (x + 4, y + 4), ic)
+    return im
+
+
+def find_me(shots):
+    """Where the character is in screenshots taken a quarter turn apart: the part that changes.
+    (left, top, right, bottom) in pixels, or None."""
+    from PIL import ImageChops, ImageFilter
+    w, h = shots[0].size
+    sw = 240
+    sh = max(1, round(h * sw / w))
+    small = [i.convert('L').resize((sw, sh)).filter(ImageFilter.GaussianBlur(0.8)) for i in shots]
+    lo = hi = small[0]
+    for i in small[1:]:
+        lo, hi = ImageChops.darker(lo, i), ImageChops.lighter(hi, i)
+    m = ImageChops.subtract(hi, lo).point(lambda v: 255 if v > 22 else 0).filter(ImageFilter.MaxFilter(3)).tobytes()
+    seen, best = set(), None
+    for y0 in range(sh // 10, sh * 9 // 10):   # blobs in the middle half of the screen
+        for x0 in range(sw // 4, sw * 3 // 4):
+            k = y0 * sw + x0
+            if not m[k] or k in seen:
+                continue
+            todo, n, l, t, r, b = [k], 0, sw, sh, 0, 0
+            seen.add(k)
+            while todo:
+                k = todo.pop()
+                y, x = divmod(k, sw)
+                n, l, t, r, b = n + 1, min(l, x), min(t, y), max(r, x), max(b, y)
+                for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                    q = ny * sw + nx
+                    if sw // 4 <= nx < sw * 3 // 4 and sh // 10 <= ny < sh * 9 // 10 and m[q] and q not in seen:
+                        seen.add(q)
+                        todo.append(q)
+            off = abs((l + r) / 2 - sw / 2) / sw
+            score = n * (1 - 2 * off)
+            if n > 40 and b - t > sh * 0.08 and off < 0.2 and (not best or score > best[0]):
+                best = (score, l, t, r + 1, b + 1)
+    if best:
+        return tuple(round(v * w / sw) for v in best[1:])
+
+
+def portrait(shot, box, size=256):
+    """Head and shoulders."""
+    from PIL import Image
+    l, t, r, b = box
+    side = max(24, round((b - t) * 0.5))
+    x, y = (l + r) // 2 - side // 2, t - round(side * 0.08)
+    x, y = max(0, min(x, shot.width - side)), max(0, min(y, shot.height - side))
+    return shot.convert('RGB').crop((x, y, x + side, y + side)).resize((size, size), Image.Resampling.LANCZOS)
+
+
+def sheet(pics):
+    from PIL import Image, ImageDraw, ImageFont
+    im = Image.new('RGB', (len(pics) * 264 + 8, 272), '#191919')
+    d = ImageDraw.Draw(im)
+    for i, p in enumerate(pics):
+        im.paste(p, (8 + i * 264, 8))
+        d.rectangle((8 + i * 264, 8, 48 + i * 264, 48), fill='#191919')
+        d.text((20 + i * 264, 12), str(i + 1), fill='#efefef', font=ImageFont.load_default(28))
+    return im
+
+
+def night_chart(name, rows):
+    """EP an hour and DPS over the night, one above the other. rows: [time, ep, dps]."""
+    from PIL import Image, ImageDraw, ImageFont
+    W, H, L, R = 1000, 640, 84, 30
+    im = Image.new('RGB', (W, H), '#191919')
+    d = ImageDraw.Draw(im)
+    big, mid, tiny = (ImageFont.load_default(z) for z in (26, 20, 17))
+    d.text((L, 16), '%s, overnight' % name, fill='#efefef', font=big)
+    t0, t1 = rows[0][0], max(rows[-1][0], rows[0][0] + 600)
+
+    def px(t):
+        return L + (W - L - R) * (t - t0) / (t1 - t0)
+    for k, (title, col, top) in enumerate((('EP per hour', '#338ced', 64), ('Party DPS', '#e76624', 336))):
+        v = [r[k + 1] or 0 for r in rows]
+        hi = max(v) or 1
+        step = 10 ** (len(str(int(hi))) - 1)
+        step = next(s for s in (step / 5, step / 2, step, step * 2, step * 5) if hi / s <= 4)
+        hi = step * -(-hi // step)
+        y0, y1 = top + 226, top + 40
+        d.text((L, top + 4), title, fill='#efefef', font=mid)
+        n = 0
+        while n <= hi + 1e-9:
+            y = y0 - (y0 - y1) * n / hi
+            d.line((L, y, W - R, y), fill='#383838')
+            d.text((L - 10, y), short(n), fill='#9c9c9c', font=tiny, anchor='rm')
+            n += step
+        pts = [(px(r[0]), y0 - (y0 - y1) * a / hi) for r, a in zip(rows, v)]
+        run = [pts[0]]   # a gap of over 25 min is a gap in the line too
+        for i in range(1, len(pts) + 1):
+            if i == len(pts) or rows[i][0] - rows[i - 1][0] > 1500:
+                if len(run) > 1:
+                    d.line(run, fill=col, width=4, joint='curve')
+                else:
+                    d.ellipse((run[0][0] - 4, run[0][1] - 4, run[0][0] + 4, run[0][1] + 4), fill=col)
+                run = []
+            if i < len(pts):
+                run.append(pts[i])
+        i = v.index(max(v))
+        if v[i]:
+            x, y = pts[i]
+            d.ellipse((x - 6, y - 6, x + 6, y + 6), fill=col, outline='#191919', width=2)
+            d.text((min(max(x, L + 40), W - R - 40), y - 10), 'best ' + short(v[i]), fill='#efefef', font=tiny, anchor='mb')
+    h = max(1, round((t1 - t0) / 3600 / 6))
+    t = (int(t0) // 3600 + 1) * 3600
+    while t <= t1:
+        if time.localtime(t).tm_hour % h == 0:
+            d.text((px(t), H - 48), time.strftime('%I %p', time.localtime(t)).lstrip('0'), fill='#9c9c9c', font=tiny, anchor='mt')
+        t += 3600
+    return im
 
 
 class Watcher:
@@ -620,7 +865,8 @@ def make_bot(cfg, game):
         for i, b in enumerate(buttons):
             v.add_item(discord.ui.Button(label=b['label'][:80], style=styles.get(b.get('style'), discord.ButtonStyle.secondary),
                                          custom_id=cid(name, str(i)), row=i // 5))
-        v.add_item(discord.ui.Button(label='Command…', custom_id=cid(name, 'cmd'), row=len(buttons) // 5))
+        if not any('edit' in b and not b['edit'] for b in buttons):   # your own list without it
+            v.add_item(discord.ui.Button(label='Command…', custom_id=cid(name, 'cmd'), row=len(buttons) // 5))
         return v
 
     class CommandBox(discord.ui.Modal):
@@ -632,7 +878,21 @@ def make_bot(cfg, game):
             self.add_item(self.box)
 
         async def on_submit(self, it):
+            m = re.match(r'/*alert\b\s*(off\b)?\s*(.*)$', self.box.value.strip(), re.I)
+            if m:
+                await self.bot.drop_list(it, self.name, m.group(2).strip(), bool(m.group(1)))
+                return
             await self.bot.run_commands(it, self.name, [game.typed(self.box.value)])
+
+    class TellBox(discord.ui.Modal):
+        def __init__(self, bot, name, to):
+            super().__init__(title=cut('%s: tell to %s' % (name, to), 45), timeout=600)
+            self.bot, self.name, self.to = bot, name, to
+            self.box = discord.ui.TextInput(label='Message', max_length=120)
+            self.add_item(self.box)
+
+        async def on_submit(self, it):
+            await self.bot.run_commands(it, self.name, ['input /tell %s %s' % (self.to, self.box.value.strip())], targets_too=True)
 
     class Bot(discord.Client):
         def __init__(self):
@@ -645,6 +905,7 @@ def make_bot(cfg, game):
             self.watch, self.owners, self.shown = Watcher(cfg['alerts_off']), set(), {}
             self.chan, self.said, self.next_cards = None, None, 0
             self.ledger, self.next_save = Ledger(self.state), 0
+            self.up, self.picks, self.tries, self.camera = {}, {}, {}, asyncio.Lock()
             self.mtime = os.path.getmtime(__file__)
             self.exit_code = 0
 
@@ -720,6 +981,8 @@ def make_bot(cfg, game):
                     self.state['farms'][n] = farm
                     save_json(STATE, self.state)
             await self.keep_books(st, now)
+            await self.messages(st)
+            self.maybe_portrait(st, now)
             if cfg['alerts']:
                 for text in self.watch.step(st, cfg['characters'], now):
                     await self.alert(text)
@@ -757,23 +1020,37 @@ def make_bot(cfg, game):
                     save_json(STATE, self.state)
                     text = self.ledger.summary(cfg['characters'], now)
                     if text:
-                        await self.alert(text[:1900])
+                        pics = []
+                        try:
+                            for i, n in enumerate(cfg['characters'][:4]):
+                                rows = self.ledger.night(n, now)
+                                if rows:
+                                    pics.append(('night%d.png' % i, png(night_chart(n, rows)).getvalue()))
+                        except ImportError:
+                            pass
+                        await self.alert(text[:1900], pics=pics)
 
         async def show(self, slot, name, s, now):
             e = card(name, s, now)
-            d = e.to_dict()
+            pic = self.pic(name, s)
+            stamp = (pic, os.path.getmtime(pic)) if pic else None
+            if pic:
+                e.set_thumbnail(url='attachment://portrait.png')
+            d = e.to_dict(), stamp
+            # the picture goes up only when it is new; an edit without it keeps the one there
+            files = {} if self.up.get(slot) == stamp else {'attachments': [discord.File(pic, 'portrait.png')] if pic else []}
             mid = self.state['cards'].get(slot)
             if mid and self.shown.get(slot) == d:
                 return
             if mid:
                 try:
-                    await self.chan.get_partial_message(mid).edit(embed=e, view=controls(name))
-                    self.shown[slot] = d
+                    await self.chan.get_partial_message(mid).edit(embed=e, view=controls(name), **files)
+                    self.shown[slot], self.up[slot] = d, stamp
                     return
                 except discord.NotFound:
                     pass
-            m = await self.chan.send(embed=e, view=controls(name), silent=True)
-            self.state['cards'][slot], self.shown[slot] = m.id, d
+            m = await self.chan.send(embed=e, view=controls(name), silent=True, files=[discord.File(pic, 'portrait.png')] if pic else [])
+            self.state['cards'][slot], self.shown[slot], self.up[slot] = m.id, d, stamp
             save_json(STATE, self.state)
 
         async def drop(self, slot):
@@ -785,11 +1062,17 @@ def make_bot(cfg, game):
             except discord.NotFound:
                 pass
 
-        async def alert(self, text):
-            log.info('ALERT %s', text)
-            for uid in {int(x) for x in cfg['alert_users']} or (self.owners if cfg['owner_allowed'] else set()):
+        def targets(self):   # who gets the alerts
+            return {int(x) for x in cfg['alert_users']} or (self.owners if cfg['owner_allowed'] else set())
+
+        async def alert(self, text, view=None, pics=(), private=False):
+            log.info('ALERT %s', '(a tell)' if private else text)
+            for uid in self.targets():
                 try:
-                    await (self.get_user(uid) or await self.fetch_user(uid)).send(text)
+                    more = {'view': view} if view else {}
+                    if pics:
+                        more['files'] = [discord.File(io.BytesIO(b), n) for n, b in pics]
+                    await (self.get_user(uid) or await self.fetch_user(uid)).send(text, **more)
                 except discord.HTTPException as e:
                     log.warning('alert to %s not delivered: %s', uid, e)
 
@@ -801,9 +1084,15 @@ def make_bot(cfg, game):
                 return   # another PC's card
             name, act = p[2], p[3]
             try:
-                if not self.allowed(it.user.id):
+                if act.startswith('t:') and it.user.id in self.targets():
+                    await it.response.send_modal(TellBox(self, name, act[2:]))
+                elif not self.allowed(it.user.id):
                     log.info('REFUSED %s (%s) on %s', it.user, it.user.id, name)
                     await it.response.send_message("You're not on the list for %s. Its owner can add your user ID: `%d`" % (name, it.user.id), ephemeral=True)
+                elif act.startswith('g:'):
+                    await self.gear(it, name, act[2:])
+                elif re.fullmatch(r'p[1-4]', act):
+                    await self.pick_portrait(it, name, int(act[1]) - 1)
                 elif act == 'cmd':
                     await it.response.send_modal(CommandBox(self, name))
                 else:
@@ -819,7 +1108,13 @@ def make_bot(cfg, game):
                         await self.party_status(it, name)
                     elif b.get('farm') == 'di':
                         await self.farm_di(it, name, i, yes)
-                    elif b.get('edit'):
+                    elif b.get('show') == 'gear':
+                        await self.gear(it, name)
+                    elif b.get('show') == 'screen':
+                        await self.screenshot(it, name)
+                    elif b.get('show') == 'portrait':
+                        await self.new_portrait(it, name)
+                    elif 'edit' in b:
                         await it.response.send_modal(CommandBox(self, name, b['edit']))
                     elif b.get('confirm') and not yes:
                         v = discord.ui.View(timeout=None)
@@ -829,6 +1124,207 @@ def make_bot(cfg, game):
                         await self.run_commands(it, name, b['commands'])
             except discord.HTTPException as e:
                 log.warning('button: %s', e)
+
+        # --- pictures ---
+        def pic(self, name, s):
+            job = re.match(r'[A-Z]+', str((s or {}).get('job') or ''))
+            for fn in ([name + '_' + job.group(0)] if job else []) + [name]:
+                p = os.path.join(PORTRAITS, fn + '.png')
+                if os.path.isfile(p):
+                    return p
+
+        async def shots(self, name, command, want, limit):
+            """Has the game take screenshots and returns them as pictures; its files are removed."""
+            from PIL import Image
+            async with self.camera:
+                before, pos = set(game.screens()), game.out_size(name)
+                game.send(name, [command])
+                end, new, sizes = time.time() + limit, [], None
+                while time.time() < end:
+                    await asyncio.sleep(1)
+                    for l in game.out_since(name, pos):
+                        m = re.search(r'portrait: (not now|stopped) ?\((.*)\)', l)
+                        if m:
+                            limit = 0
+                            why = m.group(2)
+                    now = game.screens()
+                    new = sorted((p for p in now if p not in before), key=lambda p: (now[p], p))
+                    got = [os.path.getsize(p) for p in new]
+                    if limit == 0:
+                        break
+                    if len(new) >= want and got == sizes and min(got) > 0:
+                        break
+                    sizes = got
+                else:
+                    game.withdraw(name, [command])
+                    why = 'no screenshot came. Is the game window minimized?'
+                pics = []
+                for p in new[:want]:
+                    try:
+                        with Image.open(p) as im:
+                            pics.append(im.convert('RGB'))
+                        os.remove(p)
+                    except (OSError, SyntaxError) as e:
+                        log.warning('screenshot %s: %s', p, e)
+                return (pics, None) if len(pics) == want else ([], why if limit == 0 or len(new) < want else 'a screenshot could not be read')
+
+        async def portraits(self, name):
+            pics, why = await self.shots(name, 'bridge portrait', 4, 25)
+            if not pics:
+                return None, why
+            box = await asyncio.to_thread(find_me, pics)
+            if not box:
+                return None, "I couldn't make the character out. Zoom the camera in, stand somewhere quiet and try again"
+            return [portrait(p, box) for p in pics], None
+
+        def keep_portrait(self, name, pic):
+            s = game.statuses().get(name) or {}
+            job = re.match(r'[A-Z]+', str(s.get('job') or ''))
+            os.makedirs(PORTRAITS, exist_ok=True)
+            pic.save(os.path.join(PORTRAITS, name + ('_' + job.group(0) if job else '') + '.png'))
+            self.next_cards = 0
+
+        def maybe_portrait(self, st, now):
+            if not cfg['auto_portrait'] or not PIL_OK or self.camera.locked():
+                return
+            for n in cfg['characters']:
+                s = st.get(n)
+                job = re.match(r'[A-Z]+', str((s or {}).get('job') or ''))
+                if not s or not job or age(s, now) > FRESH or s.get('activity') != 'standing' or s.get('idle', 0) < 60 or (s.get('aa') or {}).get('mode'):
+                    continue
+                f = farm_info(s, now)
+                if f and f['running'] and f['age'] < 90 or os.path.isfile(os.path.join(PORTRAITS, '%s_%s.png' % (n, job.group(0)))):
+                    continue
+                k = (n, job.group(0))
+                tried, last = self.tries.get(k, (0, 0))
+                if tried >= 3 or now - last < 900:
+                    continue
+                self.tries[k] = (tried + 1, now)
+
+                async def go(n=n):
+                    try:
+                        pics, why = await self.portraits(n)
+                        if pics:
+                            self.keep_portrait(n, pics[2])   # turned half round: the face, with the camera behind
+                        log.info('portrait of %s: %s', n, why or 'taken')
+                    except Exception:
+                        log.exception('portrait')
+                self.shoot = asyncio.create_task(go())
+                return
+
+        def offline(self, name):
+            s = game.statuses().get(name)
+            return None if s and age(s, time.time()) <= FRESH else '%s is offline, kupo.' % name
+
+        async def new_portrait(self, it, name):
+            why = self.offline(name) or (None if PIL_OK else NO_PIL)
+            if why:
+                await it.response.send_message(why, ephemeral=True)
+                return
+            await it.response.defer(ephemeral=True, thinking=True)
+            pics, why = await self.portraits(name)
+            if not pics:
+                await it.edit_original_response(content='No portrait, kupo: %s.' % why)
+                return
+            self.picks[name] = pics
+            v = discord.ui.View(timeout=None)
+            for i in range(4):
+                v.add_item(discord.ui.Button(label=str(i + 1), style=discord.ButtonStyle.primary, custom_id=cid(name, 'p%d' % (i + 1))))
+            await it.edit_original_response(content='Which one, kupo?', attachments=[discord.File(png(sheet(pics)), 'portraits.png')], view=v)
+
+        async def pick_portrait(self, it, name, i):
+            pics = self.picks.pop(name, None)
+            if not pics:
+                await it.response.send_message('Those are gone. Press New portrait again.', ephemeral=True)
+                return
+            self.keep_portrait(name, pics[i])
+            await it.response.edit_message(content='Done. It will be on the card in a moment, kupo!', attachments=[], view=None)
+
+        async def screenshot(self, it, name):
+            # the whole screen, chat included: only for this PC's own people
+            if not (it.user.id in self.targets() or cfg['owner_allowed'] and it.user.id in self.owners):
+                await it.response.send_message("Only %s's player can see the screen." % name, ephemeral=True)
+                return
+            why = self.offline(name) or (None if PIL_OK else NO_PIL)
+            if why:
+                await it.response.send_message(why, ephemeral=True)
+                return
+            await it.response.defer(ephemeral=True, thinking=True)
+            pics, why = await self.shots(name, 'screenshot png', 1, 15)
+            if not pics:
+                await it.edit_original_response(content='No picture, kupo: %s' % why)
+                return
+            pics[0].thumbnail((1920, 1920))
+            await it.edit_original_response(content='**%s**, <t:%d:T>' % (name, time.time()), attachments=[discord.File(png(pics[0], 'JPEG'), 'screen.jpg')])
+
+        async def gear(self, it, name, which=None):
+            s = game.statuses().get(name) or {}
+            sets = s.get('gear') or {}
+            g = sets.get(which or 'now')
+            if not g:
+                await it.response.send_message('No gear seen for %s yet, kupo.' % name if not which else 'Not seen yet since Bridge loaded.', ephemeral=True)
+                return
+            names = await asyncio.to_thread(game.item_names)
+            augs = await asyncio.to_thread(game.augments, name)
+            rows = []
+            for slot in GRID:
+                i = g.get(slot) or 0
+                a = augs.get(i)
+                rows.append('**%s** %s%s' % (slot.replace('_', ' ').capitalize(), names.get(i, ('#%d' % i,))[0] if i else '-',
+                                             '\n-# ' + ', '.join(a) if a else '\n-# (you have several with different augments)' if i in augs and a is None else ''))
+            e = discord.Embed(title='%s - %s' % (name, GEAR_SETS[which or 'now']), colour=0x5865F2, description=cut('\n'.join(rows), 4000))
+            v = discord.ui.View(timeout=None)
+            for k, label in GEAR_SETS.items():
+                v.add_item(discord.ui.Button(label=label, custom_id=cid(name, 'g:' + k), disabled=not sets.get(k),
+                                             style=discord.ButtonStyle.primary if k == (which or 'now') else discord.ButtonStyle.secondary))
+            files = []
+            if PIL_OK:
+                im = await asyncio.to_thread(gear_grid, s.get('ffxi_path'), g)
+                files = [discord.File(png(im), 'gear.png')]
+                e.set_image(url='attachment://gear.png')
+            if which:
+                await it.response.edit_message(embed=e, view=v, attachments=files)
+            else:
+                await it.response.send_message(embed=e, view=v, files=files, ephemeral=True)
+
+        # --- tells and drops ---
+        async def messages(self, st):
+            for n in cfg['characters']:
+                for l in game.tail('tells', n):
+                    if len(l) >= 3 and re.fullmatch(r'[A-Za-z]+', l[1]) and cfg['alerts'] and 'tell' not in cfg['alerts_off']:
+                        v = discord.ui.View(timeout=None)
+                        v.add_item(discord.ui.Button(label='Reply', style=discord.ButtonStyle.primary, custom_id=cid(n, 't:' + l[1])))
+                        await self.alert('✉️ **%s** to **%s**: %s' % (l[1], n, cut(discord.utils.escape_markdown('|'.join(l[2:]).strip()), 1500)), view=v, private=True)
+                want = {x.lower() for x in self.state.setdefault('drops', {}).get(n, [])}
+                for l in game.tail('drops', n):
+                    if want and l[1].isdigit() and cfg['alerts'] and 'drop' not in cfg['alerts_off']:
+                        both = (await asyncio.to_thread(game.item_names)).get(int(l[1]))
+                        if both and {x.lower() for x in both} & want:
+                            await self.alert('💎 **%s**: a **%s** dropped in %s, kupo!' % (n, both[0], place(st.get(n) or {})))
+
+        async def drop_list(self, it, name, item, off):
+            if not self.allowed(it.user.id):
+                await it.response.send_message("You're not on the list for %s." % name, ephemeral=True)
+                return
+            l = self.state.setdefault('drops', {}).setdefault(name, [])
+            text = None
+            if item and item.lower() != 'list':
+                names = await asyncio.to_thread(game.item_names)
+                hit = next((v[0] for v in names.values() if item.lower() in (v[0].lower(), v[1].lower())), None)
+                old = next((x for x in l if x.lower() in (item.lower(), (hit or '').lower())), None)
+                if off:
+                    text = 'Taken off: %s.' % old if old else '%s is not on the list.' % item
+                    if old:
+                        l.remove(old)
+                elif not hit:
+                    text = 'No item called "%s". It needs the full name.' % item
+                elif old:
+                    text = '%s is on the list already.' % old
+                else:
+                    l.append(hit)
+                    text = "I'll tell you when a %s drops, kupo!" % hit
+                save_json(STATE, self.state)
+            await it.response.send_message('%sDrop alerts for %s: %s' % (text + '\n' if text else '', name, ', '.join(l) or 'none. Add one with `alert <item>`.'), ephemeral=True)
 
         async def party_status(self, it, name):
             s = game.statuses().get(name) or {}
@@ -881,10 +1377,10 @@ def make_bot(cfg, game):
             e.set_footer(text='%s, as of %s' % (name, time.strftime('%H:%M:%S', time.localtime(f['at'] if pop else s.get('updated') or now))))
             await it.response.send_message(embed=e, ephemeral=True)
 
-        async def run_commands(self, it, name, commands):
+        async def run_commands(self, it, name, commands, targets_too=False):
             async def no(text):
                 await it.response.send_message(text, ephemeral=True)
-            if not self.allowed(it.user.id):
+            if not (self.allowed(it.user.id) or targets_too and it.user.id in self.targets()):
                 return await no("You're not on the list for %s." % name)
             if any('{farm}' in c for c in commands):
                 farm = self.state['farms'].get(name)
@@ -953,6 +1449,18 @@ def main():
     except OSError:
         print('The Bridge bot is already running on this PC.')
         sys.exit(EXIT_SETUP)
+    global PIL_OK
+    try:
+        import PIL.Image  # noqa: F401
+    except ImportError:   # start_bot.bat only knows discord.py
+        print('Installing Pillow, for the pictures...')
+        subprocess.run([sys.executable, '-m', 'pip', 'install', '--user', '-q', '--disable-pip-version-check', 'pillow>=10.1'])
+        importlib.invalidate_caches()
+        try:
+            import PIL.Image  # noqa: F401
+        except ImportError:
+            PIL_OK = False
+            print(NO_PIL)
     import discord
     discord.VoiceClient.warn_nacl = discord.VoiceClient.warn_dave = False   # no voice, no warnings
     cfg = load_config()

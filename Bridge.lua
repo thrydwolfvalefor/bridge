@@ -40,10 +40,14 @@ and away = true for party members in another zone.
 v1.5.1 (Mark, 12-30: "I only want the data if it's accurate ... when you talk to certain NPCs and
 you ask it about totals you can get dragon totals"): the Domain Invasion dragon totals, taken
 from what an NPC tells you, kept in data/dragons_<character>.txt.
+v1.6.0 (Mark, 12-30: "Let's try them out. But the character icon should be automated from in the
+game somehow"): bridge portrait (turns you on the spot and takes four clean screenshots, only when
+standing idle), screenshot png, what you wear now / in TP / at a weapon skill / idle, tells
+(data/tells_<character>.txt) with input /tell for the answer, and drops (data/drops_<character>.txt).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.5.1'
+_addon.version = '1.6.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -75,6 +79,7 @@ local ALLOW_DEFAULT = {
     '^aa$', '^aa%s', '^gh%s', '^gh$', '^ml%s', '^ml$', '^gs%s',
     '^lua [rlu] [%w_%-]+$', '^lua reload [%w_%-]+$', '^lua load [%w_%-]+$', '^lua unload [%w_%-]+$',
     '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge status$',
+    '^bridge portrait$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
 }
 local function allow_list()
     local f = io.open(DIR .. 'allow.txt', 'r')
@@ -262,6 +267,101 @@ local DOING = {[1] = 'fighting', [2] = 'dead', [3] = 'dead', [4] = 'talking', [5
 local function activity(st)
     return DOING[st] or (os.clock() - (D.walk or -99) < 3 and 'walking') or 'standing'
 end
+-- ---------------------------------------------------------------------------
+-- v1.6.0: the item ids worn now, and as last seen in TP (engaged), at a weapon skill and idle
+-- ---------------------------------------------------------------------------
+local SLOTS = {'main', 'sub', 'range', 'ammo', 'head', 'neck', 'left_ear', 'right_ear', 'body', 'hands',
+               'left_ring', 'right_ring', 'back', 'waist', 'legs', 'feet'}
+local GEAR = {}
+local function worn()
+    local e = windower.ffxi.get_items('equipment')
+    if type(e) ~= 'table' then return nil end
+    local t, any = {}, false
+    for _, s in ipairs(SLOTS) do
+        local i, bag = e[s], e[s .. '_bag']
+        local it = i and i > 0 and bag and windower.ffxi.get_items(bag, i)
+        t[s] = type(it) == 'table' and it.id or 0
+        any = any or t[s] > 0
+    end
+    return any and t or nil
+end
+local function same_gear(a, b)
+    if not (a and b) then return false end
+    for _, s in ipairs(SLOTS) do if a[s] ~= b[s] then return false end end
+    return true
+end
+local function gear_status(st)
+    local g = worn()
+    if g then
+        -- the same gear twice in a row (5 s apart): a set, not a swap on its way
+        if same_gear(g, GEAR.now) then
+            if st == 1 then GEAR.tp = g elseif st == 0 then GEAR.idle = g end
+        end
+        GEAR.now = g
+    end
+    return next(GEAR) and GEAR or nil
+end
+windower.register_event('action', function(act)
+    if act and act.category == 3 then
+        local p = windower.ffxi.get_player()
+        if p and act.actor_id == p.id then GEAR.ws = worn() or GEAR.ws end
+    end
+end)
+
+-- ---------------------------------------------------------------------------
+-- v1.6.0: tells and treasure pool finds, one line each: time|...
+-- ---------------------------------------------------------------------------
+local function note(file, line)
+    local n = me_name()
+    local f = n and io.open(DIR .. file .. '_' .. n .. '.txt', 'a')
+    if f then f:write(os.time() .. '|' .. line .. '\n'); f:close() end
+end
+windower.register_event('incoming chunk', function(id, data)
+    if id == 0x017 and #data > 0x17 and data:byte(5) == 3 then
+        local who = data:sub(0x09, 0x17):match('^%a+')
+        local text = data:sub(0x18):match('^[^%z]*') or ''
+        if not who or text:lower():match('^aa[~ ]') or text:lower() == 'aa' then return end   -- AA to AA
+        local ok, t = pcall(function() return windower.from_shift_jis(windower.convert_auto_trans(text)) end)
+        t = (ok and t or text):gsub('[%z\1-\31\127|]', ' ')
+        note('tells', who .. '|' .. t)
+    elseif id == 0x0D2 and #data >= 0x16 and data:byte(0x16) == 0 then
+        local item = u16(data, 0x10)
+        if item > 0 and item < 65535 then note('drops', tostring(item)) end
+    end
+end)
+
+-- ---------------------------------------------------------------------------
+-- v1.6.0: the portrait. The camera can't be moved from here, so you turn on the spot: four
+-- screenshots a quarter turn apart, then back. The bot finds you in them (you are what changes).
+-- ---------------------------------------------------------------------------
+function B.portrait()
+    local p, me = windower.ffxi.get_player(), windower.ffxi.get_mob_by_target('me')
+    local why = not (p and me and me.x) and 'not in the game yet'
+        or B.shooting and 'already taking one'
+        or p.status ~= 0 and 'not standing idle'
+        or D.fight and 'in a fight'
+        or os.clock() - (D.walk or -99) < 3 and 'walking'
+        or nil
+    if why then out('portrait: not now (' .. why .. ')'); return end
+    B.shooting = true
+    local f0, x, y = me.facing or 0, me.x, me.y
+    out('portrait: started')
+    coroutine.schedule(function()
+        local ok = true
+        for i = 0, 3 do
+            local q, m = windower.ffxi.get_player(), windower.ffxi.get_mob_by_target('me')
+            if not q or q.status ~= 0 or not m or (m.x - x) ^ 2 + (m.y - y) ^ 2 > 0.25 then ok = false; break end
+            windower.ffxi.turn(f0 + i * math.pi / 2)
+            coroutine.sleep(1)
+            windower.send_command('screenshot png hide')
+            coroutine.sleep(1.2)
+        end
+        if ok then windower.ffxi.turn(f0) end
+        B.shooting = nil
+        out(ok and 'portrait: done' or 'portrait: stopped (you moved)')
+    end, 0)
+end
+
 local function dps_now(me)
     local secs, sum, all = 0, {}, 0
     bucket()
@@ -554,6 +654,7 @@ local function build_status()
     S.dps = dps_now(p.name)
     S.totals = TOT
     S.dragons = dr_status(p.name)   -- v1.5.1
+    S.gear, S.ffxi_path = gear_status(p.status), windower.ffxi_path   -- v1.6.0
     S.aa = B.aa
     S.visitant_end = visitant_end(p)   -- v1.3.1
     S.idle = os.time() - D.idle
@@ -579,7 +680,7 @@ end
 windower.register_event('logout', function()
     PTS.ep, PTS.cp, PTS.xp, D.b, D.fight, B.aa = {}, {}, {}, {}, false, nil
     TOT = {sid = os.time(), kills = 0, ep = 0, cp = 0, xp = 0, deaths = 0}
-    HIT, D.dead = {}, nil
+    HIT, D.dead, GEAR = {}, nil, {}
     V.timer, V.ends, V.disk, V.look = nil, nil, nil, nil
     D.idle = os.time()
 end)
@@ -699,6 +800,8 @@ windower.register_event('addon command', function(cmd, arg)
     cmd = (cmd or ''):lower()
     if cmd == 'update' then
         B.update((arg or ''):lower() == 'check')
+    elseif cmd == 'portrait' then
+        B.portrait()
     elseif cmd == 'status' then
         write_status()
         windower.add_to_chat(207, '[Bridge] status written: ' .. DIR .. 'status/' .. tostring(me_name()) .. '.json')

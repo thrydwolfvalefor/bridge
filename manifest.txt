@@ -1,5 +1,5 @@
-version=1.5.1
-file=Bridge.lua 34955
-file=README.md 7852
-file=bridge_bot.py 45649
+version=1.6.0
+file=Bridge.lua 39877
+file=README.md 9367
+file=bridge_bot.py 71730
 file=start_bot.bat 630
