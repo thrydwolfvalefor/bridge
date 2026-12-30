@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.6.2**
+Current version: **1.6.3**
 
 ## Install
 
@@ -103,7 +103,7 @@ Keep the window open: the bot runs while it is open. To start it with Windows, p
 
 ### Pictures
 
-- **Portrait:** when a character has stood idle for a minute with no farm running, Bridge turns it on the spot for four pictures and turns it back. The bot cuts out the head and shoulders and puts it at the top right of the card, one for each job. If it shows the wrong side, press **New portrait** and pick from the four. Stand somewhere quiet and zoom in for a sharper one. Your own picture works too: `data/portraits/<Name>_<JOB>.png` or `<Name>.png`. `auto_portrait: false` turns the automatic one off.
+- **Portrait:** press **New portrait** while the character stands idle, somewhere quiet, with the camera zoomed in and its name showing. Bridge turns it on the spot for four pictures and turns it back. Pick the one with the face, move and zoom the frame, and press **Save**: it shows at the top right of the card. After that, each other job gets its portrait by itself, framed the same way, once the character has stood idle for a minute with no farm running (`auto_portrait: false` turns that off). Your own picture works too: `data/portraits/<Name>_<JOB>.png` or `<Name>.png`.
 - **Gear:** the equipment window as you wear it now, and as last seen in TP, at a weapon skill and idle. Augments come from findAll's gear log (`//find gear save`).
 - **Screenshot:** the game as it is now. It works with other windows in front, but not while the game is minimized. Only this PC's own player can use it, because it shows your chat.
 

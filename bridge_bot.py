@@ -701,24 +701,73 @@ def find_me(shots):
         return tuple(round(v * w / sw) for v in best[1:])
 
 
-def portrait(shot, box, size=256):
-    """Head and shoulders."""
+def find_name(im):
+    """The character's name tag, which floats over the head: white letters with a black edge, in
+    the middle of the screen. (centre x, bottom y) in pixels, or None."""
+    from PIL import ImageChops, ImageFilter
+    w, h = im.size
+    x0, y0, x1, y1 = round(w * .36), round(h * .06), round(w * .64), round(h * .66)
+    r, g, b = im.convert('RGB').crop((x0, y0, x1, y1)).split()
+    lo, hi = ImageChops.darker(ImageChops.darker(r, g), b), ImageChops.lighter(ImageChops.lighter(r, g), b)
+    dark = hi.point(lambda v: 255 if v < 80 else 0).filter(ImageFilter.MaxFilter(5))
+    m = ImageChops.darker(lo.point(lambda v: 255 if v > 185 else 0), dark)
+    sw, sh = m.size
+    d = m.tobytes()
+    rows = [sw - d[y * sw:(y + 1) * sw].count(0) for y in range(sh)]
+    best = None
+    for t in {max(6, round(h * k)) for k in (.009, .012, .016, .021)}:   # letter heights
+        for y in range(0, sh - t):
+            n = sum(rows[y:y + t])
+            if n < t * 5:
+                continue
+            around = sum(rows[max(0, y - t):y]) + sum(rows[y + t:y + 2 * t])
+            score = (n - 1.5 * around) / t ** .5
+            if best and score <= best[0]:
+                continue
+            xs = sorted(k % sw for k in range(y * sw, (y + t) * sw) if d[k])
+            l, r_ = xs[len(xs) // 50], xs[-1 - len(xs) // 50]
+            mid = (l + r_) / 2
+            if abs(mid - sw / 2) < w * .035 and r_ - l > 2.5 * t and score > 0:
+                best = (score, x0 + mid, y0 + y + t)
+    return best and best[1:]
+
+
+def aim(im, shots=None):
+    """(centre x, top of the head, height of the character) as well as it can be told."""
+    w, h = im.size
+    n = find_name(im)
+    if n:
+        # the camera looks at the upper body, so the head is as far over the middle as he is tall
+        return n[0], n[1] + h * .008, max(h * .12, min(h * .8, (h * .5 - n[1]) / .4)), True
+    box = find_me(shots) if shots else None
+    if box:
+        return (box[0] + box[2]) / 2, box[1], box[3] - box[1], False
+    return w / 2, h * .3, h * .45, False
+
+
+def cutout(im, cx, top, side, size):
+    """A square of the picture: its middle, top edge and width."""
     from PIL import Image
-    l, t, r, b = box
-    side = max(24, round((b - t) * 0.5))
-    x, y = (l + r) // 2 - side // 2, t - round(side * 0.08)
-    x, y = max(0, min(x, shot.width - side)), max(0, min(y, shot.height - side))
-    return shot.convert('RGB').crop((x, y, x + side, y + side)).resize((size, size), Image.Resampling.LANCZOS)
+    side = max(24, min(side, im.width, im.height))
+    x, y = max(0, min(cx - side / 2, im.width - side)), max(0, min(top, im.height - side))
+    return im.convert('RGB').resize((size, size), Image.Resampling.LANCZOS, box=(x, y, x + side, y + side))
 
 
-def sheet(pics):
+def head_frame(at):
+    cx, y, tall, _ = at
+    return [cx, y - tall * .05, tall * .5]
+
+
+def sheet(pics, s=360):
+    """Up to four pictures, numbered, two by two."""
     from PIL import Image, ImageDraw, ImageFont
-    im = Image.new('RGB', (len(pics) * 264 + 8, 272), '#191919')
+    im = Image.new('RGB', (2 * s + 24, 2 * s + 24), '#191919')
     d = ImageDraw.Draw(im)
     for i, p in enumerate(pics):
-        im.paste(p, (8 + i * 264, 8))
-        d.rectangle((8 + i * 264, 8, 48 + i * 264, 48), fill='#191919')
-        d.text((20 + i * 264, 12), str(i + 1), fill='#efefef', font=ImageFont.load_default(28))
+        x, y = 8 + i % 2 * (s + 8), 8 + i // 2 * (s + 8)
+        im.paste(p, (x, y))
+        d.rectangle((x, y, x + 46, y + 46), fill='#191919')
+        d.text((x + 23, y + 23), str(i + 1), fill='#efefef', font=ImageFont.load_default(32), anchor='mm')
     return im
 
 
@@ -1195,7 +1244,9 @@ def make_bot(cfg, game):
                 elif act.startswith('g:'):
                     await self.gear(it, name, act[2:])
                 elif re.fullmatch(r'p[1-4]', act):
-                    await self.pick_portrait(it, name, int(act[1]) - 1)
+                    await self.frame_portrait(it, name, pick=int(act[1]) - 1)
+                elif act.startswith('k:'):
+                    await self.frame_portrait(it, name, do=act[2:])
                 elif act == 'cmd':
                     await it.response.send_modal(CommandBox(self, name))
                 else:
@@ -1315,10 +1366,8 @@ def make_bot(cfg, game):
                 why = None if pics else '%s; Windower: %s' % (why, more)
             if not pics:
                 return None, why
-            box = await asyncio.to_thread(find_me, pics)
-            if not box:
-                return None, "I couldn't make the character out. Zoom the camera in, stand somewhere quiet and try again"
-            return [portrait(p, box) for p in pics], None
+            # each picture is aimed by itself: the camera can drift while he turns
+            return [(p, await asyncio.to_thread(aim, p, pics)) for p in pics], None
 
         def keep_portrait(self, name, pic):
             s = game.statuses().get(name) or {}
@@ -1333,7 +1382,7 @@ def make_bot(cfg, game):
             for n in cfg['characters']:
                 s = st.get(n)
                 job = re.match(r'[A-Z]+', str((s or {}).get('job') or ''))
-                if not s or not job or age(s, now) > FRESH or s.get('activity') != 'standing' or s.get('idle', 0) < 60 or (s.get('aa') or {}).get('mode'):
+                if n not in self.state.get('crop', {}) or not s or not job or age(s, now) > FRESH or s.get('activity') != 'standing' or s.get('idle', 0) < 60 or (s.get('aa') or {}).get('mode'):
                     continue
                 f = farm_info(s, now)
                 if f and f['running'] and f['age'] < 90 or os.path.isfile(os.path.join(PORTRAITS, '%s_%s.png' % (n, job.group(0)))):
@@ -1347,8 +1396,13 @@ def make_bot(cfg, game):
                 async def go(n=n):
                     try:
                         pics, why = await self.portraits(n)
-                        if pics:
-                            self.keep_portrait(n, pics[2])   # turned half round: the face, with the camera behind
+                        if pics:   # framed the way you did the last one
+                            c = self.state['crop'][n]
+                            im, (cx, y, tall, sure) = pics[c['i']]
+                            if sure:
+                                self.keep_portrait(n, cutout(im, cx + c['dx'] * tall, y + c['dy'] * tall, c['side'] * tall, 256))
+                            else:
+                                why = 'no name tag seen'
                         log.info('portrait of %s: %s', n, why or 'taken')
                     except Exception:
                         log.exception('portrait')
@@ -1369,19 +1423,61 @@ def make_bot(cfg, game):
             if not pics:
                 await it.edit_original_response(content='No portrait, kupo: %s.' % why)
                 return
-            self.picks[name] = pics
+            self.picks[name] = {'pics': pics, 'i': None, 'f': None}
             v = discord.ui.View(timeout=None)
             for i in range(4):
                 v.add_item(discord.ui.Button(label=str(i + 1), style=discord.ButtonStyle.primary, custom_id=cid(name, 'p%d' % (i + 1))))
-            await it.edit_original_response(content='Which one, kupo?', attachments=[discord.File(png(sheet(pics)), 'portraits.png')], view=v)
+            await it.edit_original_response(content='Which one shows the face, kupo? You can move and zoom it next.', attachments=[discord.File(png(sheet(
+                [cutout(im, cx, y - tall * .12, tall * 1.3, 360) for im, (cx, y, tall, _) in pics])), 'portraits.png')], view=v)
 
-        async def pick_portrait(self, it, name, i):
-            pics = self.picks.pop(name, None)
-            if not pics:
+        async def frame_portrait(self, it, name, pick=None, do=None):
+            """After the choice: move and zoom until it is right, then save."""
+            k = self.picks.get(name)
+            if not k:
                 await it.response.send_message('Those are gone. Press New portrait again.', ephemeral=True)
                 return
-            self.keep_portrait(name, pics[i])
-            await it.response.edit_message(content='Done. It will be on the card in a moment, kupo!', attachments=[], view=None)
+            if do == 'n':
+                pick = ((k['i'] or 0) + 1) % 4
+            if pick is not None:
+                # another picture keeps the framing you had, as far from the head as before
+                at = k['pics'][pick][1]
+                if k['f'] and k['i'] is not None:
+                    o = k['pics'][k['i']][1]
+                    k['f'] = [at[0] + k['f'][0] - o[0], at[1] + k['f'][1] - o[1], k['f'][2]]
+                else:
+                    k['f'] = head_frame(at)
+                k['i'] = pick
+            if k['i'] is None:
+                k['i'], k['f'] = 0, head_frame(k['pics'][0][1])
+            im, (cx, y, tall, sure) = k['pics'][k['i']]
+            f = k['f']
+            if do in ('u', 'd', 'l', 'r'):
+                f[0] += {'l': -.12, 'r': .12}.get(do, 0) * f[2]
+                f[1] += {'u': -.12, 'd': .12}.get(do, 0) * f[2]
+            elif do in ('+', '-'):
+                z = f[2] * (.8 if do == '+' else 1.25)
+                z = max(40, min(z, im.width, im.height))
+                f[1] += (f[2] - z) / 2
+                f[2] = z
+            f[0] = max(f[2] / 2, min(f[0], im.width - f[2] / 2))
+            f[1] = max(0, min(f[1], im.height - f[2]))
+            pic = cutout(im, *f, 256)
+            if do == 's':
+                self.keep_portrait(name, pic)
+                if sure:   # the automatic ones for other jobs copy this framing
+                    self.state.setdefault('crop', {})[name] = {'i': k['i'], 'dx': (f[0] - cx) / tall, 'dy': (f[1] - y) / tall, 'side': f[2] / tall}
+                    save_json(STATE, self.state)
+                self.picks.pop(name, None)
+                await it.response.edit_message(content='Saved. It will be on the card in a moment, kupo!', attachments=[], view=None)
+                return
+            v = discord.ui.View(timeout=None)
+            for row, group in enumerate(((('⬆️ Up', 'u'), ('⬇️ Down', 'd'), ('⬅️ Left', 'l'), ('➡️ Right', 'r')),
+                                         (('Closer', '+'), ('Wider', '-'), ('Next picture', 'n'), ('Save', 's')))):
+                for label, a in group:
+                    v.add_item(discord.ui.Button(label=label, custom_id=cid(name, 'k:' + a), row=row,
+                                                 style=discord.ButtonStyle.success if a == 's' else discord.ButtonStyle.secondary))
+            await it.response.edit_message(content='Picture %d. Move the frame until it looks right, kupo.' % (k['i'] + 1),
+                                           attachments=[discord.File(png(pic), 'portrait.png')], view=v)
 
         async def update_bridge(self, it, name):
             why = self.offline(name) or ('An update is running already, kupo.' if self.updating else None)

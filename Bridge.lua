@@ -49,10 +49,12 @@ v1.6.2 (Mark, 12-30: "no screenshot came", "add a small bridge version next to t
 version in the status file. Windower's screenshot command can report a file it never wrote (known
 with D3D wrappers), so bridge portrait now only turns you and says when ("portrait: shot N"); the
 bot photographs the window. bridge portrait files = Windower's screenshots, the way before.
+v1.6.3 (Mark, 12-30: "didn't include the head"): the bot only -- the portrait is aimed from the
+name tag, and you can move and zoom it.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.6.2'
+_addon.version = '1.6.3'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
