@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.1.0**
+Current version: **1.2.0**
 
 ## Install
 
@@ -32,7 +32,7 @@ By default only these commands run:
 - `wait <seconds>`
 - `bridge update`, `bridge update check`, `bridge status`
 
-Anything else is refused and recorded in the out file.
+Anything else is refused and recorded in the out file. So is any line with a `;` in it, because Windower would run what follows as a second command.
 
 ### The status file
 
@@ -58,8 +58,51 @@ The status file holds:
 | `//bridge update` | Gets the newest version from this repo and checks each file: its size, that `.lua` files load, and the version. Only then are the files replaced. The old files go to `backups/v<old>/`, and Bridge reloads itself. |
 | `//bridge update check` | Only says whether a newer version is available. |
 
+## Discord bot
+
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, farm progress, HP / MP, target, bags, party and buffs. Under each card are buttons: Restart farm, Farm status, Reload AA, Top off pots, Stop AA, GH full, ML smart, ML login, and Command… for anything else on the allow list. The answer from the game is shown only to the person who pressed.
+
+You also get a direct message when a character dies, goes offline for 3 minutes, has a full inventory, or its farm stops.
+
+### Set it up
+
+1. At <https://discord.com/developers/applications>, choose **New Application** and name it. On its **Bot** page choose **Reset Token** and copy the token. It needs no privileged intents.
+2. In your Discord server, create a text channel called `ffxi-bridge`.
+3. Run `start_bot.bat` in `addons/Bridge/`. It needs Python 3 (<https://www.python.org/downloads/>) and installs `discord.py` itself. Paste the token, then press Enter for the channel, and check the character names.
+4. The window shows a link. Open it and add the bot to your server. The cards appear within 15 seconds. If the channel is private, give the bot access to it.
+
+Keep the window open: the bot runs while it is open. To start it with Windows, put a shortcut to `start_bot.bat` in the folder that `shell:startup` opens.
+
+**The token is the bot's password.** It is stored in `data/bot_config.json`, which is not in the release zip or on GitHub. Never post it. If it gets out, choose Reset Token again and run `start_bot.bat setup`.
+
+### Who can do what
+
+- Everyone who can see the channel sees the cards.
+- Only the bot's owner can press the buttons. To let a friend control this PC's characters, add their Discord user ID to `allowed_users`. When they press a button, the bot tells them their ID.
+
+### More than one PC
+
+Each PC runs its own bot for its own characters, and all can use the same channel. Friends should create their own bot, so nobody has to share a token. On your own second PC you can use the same token.
+
+### Settings
+
+In `data/bot_config.json` (restart the bot after a change):
+
+| Setting | What it is |
+|---|---|
+| `channel` | Channel name or link. |
+| `characters` | The characters that always have a card and send alerts. Anyone else who logs in, such as a mule, shares one extra card while online. |
+| `allowed_users` | User IDs that may press the buttons, besides the bot's owner. |
+| `owner_allowed` | `false`: the bot's owner can't press buttons and gets no alerts here. |
+| `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |
+| `show_gil` | `true` shows gil on the cards. |
+| `card_seconds` | How often cards are refreshed (10 at least). |
+| `buttons` | Your own buttons, in the format of `BUTTONS` in `bridge_bot.py`. |
+
+What was pressed, and by whom, is in `data/bot.log`.
+
 ## Releasing
 
 1. Change `_addon.version` in `Bridge.lua`.
-2. Run `python3 tools/make_manifest.py`.
+2. Run `python3 tools/make_release.py` (writes `manifest.txt` and the zip in `releases/`).
 3. Commit and push to `main`.

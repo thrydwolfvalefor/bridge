@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bridge release: writes manifest.txt, then releases/Bridge v<version>.zip (a Bridge/ folder
-with Bridge.lua and README.md, ready to unzip into Windower/addons/). Run from the repo root
+with the addon, README and Discord bot, ready to unzip into Windower/addons/). Run from the repo root
 or from Windower/addons/Bridge."""
 import os, re, subprocess, sys, zipfile
 here = os.path.dirname(os.path.abspath(__file__))
@@ -11,6 +11,6 @@ v = re.search(r"_addon\.version = '([^']+)'", open('Bridge.lua', encoding='utf-8
 os.makedirs('releases', exist_ok=True)
 z = os.path.join('releases', 'Bridge v%s.zip' % v)
 with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED) as zf:
-    for f in ('Bridge.lua', 'README.md'):
+    for f in ('Bridge.lua', 'README.md', 'bridge_bot.py', 'start_bot.bat'):
         zf.write(f, 'Bridge/' + f)
 print('Release v%s -> %s' % (v, os.path.abspath(z)))

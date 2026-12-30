@@ -1,5 +1,5 @@
 --[[
-Bridge v1.0.0 -- a way in and out of the game for apps outside it (a Discord bot, a web page,
+Bridge -- a way in and out of the game for apps outside it (a Discord bot, a web page,
 Claude on your PC). Mark, 12-29: "let's build bridge".
 
   IN : data/inbox/<character>.txt (or data/inbox/all.txt): one command a line, run once
@@ -22,10 +22,13 @@ Claude on your PC). Mark, 12-29: "let's build bridge".
 
 v1.1.0 (Mark, 12-29: "ensure that bridge has an //bridge update, command to get the latest
 update from github")
+v1.2.0 (Mark, 12-29: the Discord bot): bridge_bot.py + start_bot.bat ship with Bridge; a line
+with a ; in it is refused (Windower runs what follows it as a second command, which the allow
+list never saw).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.1.0'
+_addon.version = '1.2.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -70,6 +73,7 @@ local function allow_list()
     return #l > 0 and l or ALLOW_DEFAULT
 end
 local function allowed(cmd)
+    if cmd:find('[;%c]') then return false end   -- v1.2.0: one command a line
     local c = cmd:lower()
     for _, p in ipairs(allow_list()) do if c:match(p) then return true end end
     return false
