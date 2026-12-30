@@ -67,6 +67,9 @@ DEFAULTS = {
     'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
     'summary': '08:00',     # the morning summary DM: when, on this PC's clock ('' = none)
     'auto_portrait': True,  # take a portrait by itself (one a job) when the character stands idle
+    # shorter names for the top of the card; add your own
+    'nicknames': {'Mythrandiir': 'Myth', 'Scracheebrat': 'Scrach', 'Shadowhammer': 'Shadow'},
+    'places': {"King Ranperre's Tomb": 'the Tomb', 'Mog Garden': 'the Mog Garden'},
     'show_gil': False, 'card_seconds': 15, 'buttons': None,
 }
 PORTRAITS = os.path.join(DATA, 'portraits')   # <Name>_<JOB>.png or <Name>.png; your own picture works too
@@ -369,6 +372,47 @@ def status_block(s, f, on, now, full=False):
     if f and f['lines']:
         return '⏹️ Status: Not farming', 'Last: %s\n%s' % (farm_title(f).replace('Farming ', '').replace('(currently', '(had'), farm_text(dict(f, running=False), full))
     return '⏹️ Status: Not farming', 'Nothing is running.'
+
+
+JOBS = dict(WAR='Warrior', MNK='Monk', WHM='White Mage', BLM='Black Mage', RDM='Red Mage', THF='Thief', PLD='Paladin',
+            DRK='Dark Knight', BST='Beastmaster', BRD='Bard', RNG='Ranger', SAM='Samurai', NIN='Ninja', DRG='Dragoon',
+            SMN='Summoner', BLU='Blue Mage', COR='Corsair', PUP='Puppetmaster', DNC='Dancer', SCH='Scholar', GEO='Geomancer',
+            RUN='Rune Fencer')
+
+
+def job_line(s):
+    """'ML50 Warrior / LV59 Thief', 'LV75 Red Mage / LV37 Black Mage'."""
+    m = re.match(r'([A-Z]{3})(\d*)(?:/([A-Z]{3})(\d*))?', str(s.get('job') or ''))
+    if not m:
+        return ''
+    ml = s.get('ml') if m.group(2) == '99' else None
+    out = '%s %s' % ('ML%d' % ml if ml else 'LV' + m.group(2), JOBS.get(m.group(1), m.group(1)))
+    if m.group(3) in JOBS and m.group(4) not in ('', '0'):
+        out += ' / LV%s %s' % (m.group(4), JOBS[m.group(3)])
+    return out
+
+
+def headline(s, f, on, now, cfg):
+    """(what the character is up to in a few words, whether that says where)."""
+    where = 'the Mog House' if s.get('mog_house') else cfg['places'].get(str(s.get('zone')), place(s))
+    a, act = s.get('aa') or {}, s.get('activity')
+    if not on:
+        return 'Offline, last seen in ' + where, True
+    if act == 'dead' or s.get('status') == 'dead':
+        return 'Dead in ' + where, True
+    if f and f['running'] and f['age'] < 90:
+        return ('Farming ' + many(f['item']) if f.get('item') else 'Farming in ' + where), not f.get('item')
+    if a.get('mode') == 'farm':
+        return 'Farming ' + farming(a), False
+    if a.get('mode') and s.get('idle', 0) < 300:
+        mates = [cfg['nicknames'].get(p.get('name'), p.get('name')) for p in s.get('party') or [] if not p.get('trust') and not p.get('away')]
+        if a['mode'] == 'fight' and mates:
+            return 'EP farming with ' + ', '.join(mates), False
+        if a['mode'] == 'fight' or (s.get('rates') or {}).get('ep'):
+            return 'Farming EP in ' + where, True
+        return 'Fighting in ' + where, True
+    return {'fighting': 'Fighting in ', 'walking': 'Wandering around ', 'resting': 'Resting in ', 'riding': 'Riding through ',
+            'talking': 'Chatting with the locals in '}.get(act, 'Chillin in ') + where, True
 
 
 def answer(lines, n=12, size=1700):
@@ -971,15 +1015,18 @@ def make_bot(cfg, game):
         on = bool(s) and age(s, now) <= FRESH
         dead = s.get('status') == 'dead'
         col = 0x747F8D if not on else 0xD83C3E if dead else 0x3BA55D
-        e = discord.Embed(title=' · '.join(filter(None, (name, s.get('job')))), colour=col)
+        e = discord.Embed(colour=col)
         e.set_footer(text=PC + (' · Bridge v%s' % s['version'] if s and s.get('version') else ''))
         if not s:
-            e.description = 'Not seen yet, kupo.'
+            e.description = '## %s\nNot seen yet, kupo.' % name
             return e
+        f = farm_info(s, now)
+        head, says_where = headline(s, f, on, now, cfg)
+        top = ['## ' + name, '### ' + job_line(s), '### ' + cut(head, 120)]
         act = s.get('activity') or {'engaged': 'fighting', 'idle': 'standing', 'event': 'talking', 'mount': 'riding', 'chocobo': 'riding'}.get(s.get('status'), str(s.get('status')))
         icon = {'fighting': '⚔️', 'dead': '💀', 'resting': '🏕️', 'riding': '🐤', 'talking': '💬', 'walking': '🚶'}.get(act, '🧍')
         if on:
-            d = ['%s **%s** - %s' % (icon, first_up(act), place(s))]
+            d = [] if says_where else ['%s **%s** - %s' % (icon, first_up(act), place(s))]
             left = abyssea(s, now)
             if left is not None:
                 d.append('🌀 Abyssea: **%d min** left (until <t:%d:t>)' % (left // 60, s['visitant_end']))
@@ -991,13 +1038,15 @@ def make_bot(cfg, game):
             if t and act == 'fighting' and t.get('name') != name:
                 d.append('🎯 %s, %s%%' % (t.get('name'), t.get('hpp')))
         else:
-            d = ['💤 **Offline** - last in %s' % place(s)]
+            d = []
         if on and pace(s):
             d.append(pace(s))
-        e.description = '\n'.join(d + ['Updated <t:%d:R>' % int(s.get('updated') or 0)])
-        f = farm_info(s, now)
+        e.description = '\n'.join(top + d + ['Updated <t:%d:R>' % int(s.get('updated') or 0)])
         t, text = status_block(s, f, on, now)
-        e.add_field(name=cut(t, 250), value=cut(text, 1000), inline=False)
+        # the top says what is being done; here only how it goes
+        t = re.sub(r'Status: (Farming )?', '', t)
+        if text != 'Nothing is running.':
+            e.add_field(name=cut(t, 250), value=cut(text, 1000), inline=False)
         if not on:
             return e
         bag = '🎒 %s\nPrism Powder %s\nSilent Oil %s' % (s.get('inventory'), s.get('prism_powder'), s.get('silent_oil'))

@@ -51,10 +51,12 @@ with D3D wrappers), so bridge portrait now only turns you and says when ("portra
 bot photographs the window. bridge portrait files = Windower's screenshots, the way before.
 v1.6.3 (Mark, 12-30: "didn't include the head"): the bot only -- the portrait is aimed from the
 name tag, and you can move and zoom it.
+v1.7.0 (Mark, 12-30: large name, job and activity lines at the top of the card): master level,
+mog_house, and trust = true for Trusts in the status file.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.6.3'
+_addon.version = '1.7.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -655,9 +657,13 @@ local function build_status()
     for _, k in ipairs({'p1', 'p2', 'p3', 'p4', 'p5'}) do
         local m = pt[k]
         if type(m) == 'table' and m.name then party[#party + 1] = {name = m.name, hpp = m.hpp, mpp = m.mpp, tp = m.tp,
+            trust = m.mob and (m.mob.is_npc or m.mob.id >= 0x1000000) and true or nil,   -- v1.7.0
             away = m.zone and info.zone and m.zone ~= info.zone and true or nil} end
     end
     S.party = party
+    local okm, cs = pcall(windower.packets.last_incoming, 0x061)   -- v1.7.0: character stats, 0x65 = master level
+    if okm and type(cs) == 'string' and #cs >= 0x66 then S.ml = cs:byte(0x66) end
+    S.mog_house = info.mog_house or nil
     S.rates = {ep = rate(PTS.ep), cp = rate(PTS.cp), xp = rate(PTS.xp)}   -- v1.3.0
     S.dps = dps_now(p.name)
     S.totals = TOT

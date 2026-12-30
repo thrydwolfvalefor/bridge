@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.6.3**
+Current version: **1.7.0**
 
 ## Install
 
@@ -53,6 +53,7 @@ The status file holds:
 - `aa`: what AutoAttack started (aa fight, pull, assist, or a farm), and `idle`: seconds since you were last in combat;
 - `dragons`: Domain Invasion totals as an NPC gave them (`total`, `at`), and kills `since`;
 - `gear`: item ids worn `now`, and last in `tp`, at a `ws` and `idle`;
+- `ml`: master level; `mog_house`; `trust` for Trusts in the party;
 - `totals`: kills, EP, CP, XP and deaths since Bridge loaded;
 - `visitant_end`: when your time in Abyssea runs out (Unix time), while you have Visitant status;
 - party: name, HP%, MP% and TP;
@@ -137,6 +138,7 @@ In `data/bot_config.json` (restart the bot after a change):
 | `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. |
 | `summary` | When to send the morning summary, by this PC's clock (`"08:00"`; `""` for none). It covers the last 12 hours: kills, EP, CP, dragons, farmed items and deaths, with a graph of EP/hr and DPS. |
 | `auto_portrait` | `false`: portraits only when you press New portrait. |
+| `nicknames`, `places` | Shorter names of friends and zones for the large lines at the top of the card, for example `"King Ranperre's Tomb": "the Tomb"`. |
 | `show_gil` | `true` shows gil on the cards. |
 | `card_seconds` | How often cards are refreshed (10 at least). |
 | `buttons` | Your own buttons, in the format of `BUTTONS` in `bridge_bot.py`. |
