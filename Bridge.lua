@@ -19,7 +19,7 @@ Claude on your PC). Mark, 12-29: "let's build bridge".
   //bridge update          the newest version from GitHub (github.com/thrydwolfvalefor/bridge),
                            checked file by file, then Bridge reloads itself
   //bridge update check    only says whether a newer version is there
-  //bridge update all      Bridge, GearSwap, AutoAttack, FindAll, GardenHelper (and MuleLogger on
+  //bridge update all      Bridge, AutoAttack, GearSwap, FindAll, GardenHelper (and MuleLogger on
                            Shadowhammer's PCs): loads what is not loaded, gets what is newer on GitHub, adds what is missing to scripts/init.txt
   //bridge shutdown         finishes the fight, warps out, goes to the Mog Garden (AutoAttack does
                            both trips), then /shutdown; //bridge shutdown cancel stops that
@@ -101,10 +101,11 @@ them", init.txt): //bridge update all; which addons are loaded goes into the sta
 v1.14.1 (Mark, 12-30: "updated 4 seconds ago" under the name): the bot only.
 v1.15.0 (Mark, 12-30: GearSwap for every character, MuleLogger on Shadowhammer's PCs): both are watched,
 loaded and updated like the others.
+v1.15.1 (Mark, 12-30): GearSwap after AutoAttack, before FindAll.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.15.0'
+_addon.version = '1.15.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -945,8 +946,8 @@ end
 -- scripts/init.txt, and Bridge itself comes last because it reloads.
 -- ---------------------------------------------------------------------------
 U.all = {   -- from: the first version that can update itself
-    {name = 'GearSwap', dir = 'GearSwap', repo = 'gearswap', branch = 'main', cmd = 'gs update', from = '1.0.14'},
     {name = 'AutoAttack', dir = 'autoattack', repo = 'autoattack', branch = 'main', cmd = 'aa update me', from = '4.62'},   -- me: not the whole party
+    {name = 'GearSwap', dir = 'GearSwap', repo = 'gearswap', branch = 'main', cmd = 'gs update', from = '1.0.14'},
     {name = 'FindAll', dir = 'findAll', repo = 'findall', branch = 'main', cmd = 'findall update', from = '2.0.0'},
     {name = 'GardenHelper', dir = 'GardenHelper', repo = 'gardenhelper', branch = 'major', cmd = 'gh update major', from = '2.32.0'},
     {name = 'MuleLogger', dir = 'MuleLogger', repo = 'mulelogger', branch = 'main', cmd = 'ml update', from = '2.65.0', mules = true},

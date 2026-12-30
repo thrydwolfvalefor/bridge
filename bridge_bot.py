@@ -602,8 +602,8 @@ JOBS = dict(WAR='Warrior', MNK='Monk', WHM='White Mage', BLM='Black Mage', RDM='
 
 
 # the addons on the card: name, folder and file, repository and branch on GitHub (Bridge.lua: U.all)
-ADDONS = (('GearSwap', 'GearSwap', 'gearswap', 'main'), ('Bridge', 'Bridge', 'bridge', 'main'), ('AutoAttack', 'autoattack', 'autoattack', 'main'),
-          ('FindAll', 'findAll', 'findall', 'main'), ('GardenHelper', 'GardenHelper', 'gardenhelper', 'major'), ('MuleLogger', 'MuleLogger', 'mulelogger', 'main'))
+ADDONS = (('Bridge', 'Bridge', 'bridge', 'main'), ('AutoAttack', 'autoattack', 'autoattack', 'main'),
+          ('GearSwap', 'GearSwap', 'gearswap', 'main'), ('FindAll', 'findAll', 'findall', 'main'), ('GardenHelper', 'GardenHelper', 'gardenhelper', 'major'), ('MuleLogger', 'MuleLogger', 'mulelogger', 'main'))
 ADDON_DIR = os.path.normpath(os.path.join(HERE, '..'))
 NEWEST = {'at': 0}   # the versions on GitHub, by name, and the commits they were read from
 INSTALLED = {}
