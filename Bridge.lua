@@ -69,10 +69,12 @@ fast = shorter stops, half way round first (the camera starts behind you).
 v1.9.1 (Mark, 12-30: "bridge needs to pause ML so that it can get its screenshots"): the first
 /logout of a character without a portrait (MuleLogger's or yours) waits until the pictures are
 taken, 16 s at most, then Bridge sends it. Only while the bot runs.
+v1.9.2 (Mark, 12-30: the party beside the bags on the phone too; friends on this PC, a second PC):
+the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.9.1'
+_addon.version = '1.9.2'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

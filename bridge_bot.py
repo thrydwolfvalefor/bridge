@@ -65,6 +65,8 @@ BUTTONS = [
 ]
 DEFAULTS = {
     'token': '', 'channel': 'ffxi-bridge', 'characters': [],
+    # treated like your own characters when they are logged in on this PC: alerts and farm buttons
+    'farmers': ['Shadowhammer', 'Mythrandiir', 'Vayne', 'Scracheebrat'],
     'allowed_users': [],    # Discord user IDs that may press buttons, besides the bot's owner
     'owner_allowed': True,  # the bot's owner may press buttons / gets the alerts
     'alerts': True, 'alerts_off': [],   # kinds you don't want: start, item, idle, gone, back, dead, full, stop,
@@ -588,15 +590,20 @@ def abyssea(s, now):
     return max(0, t - now) if t else None
 
 
-def party_line(party):
-    near = [p for p in party if not p.get('away')]
-    hurt = ['%s %s' % (p.get('name'), '💀' if not p.get('hpp') else '%s%%' % p['hpp']) for p in near if (p.get('hpp') or 0) < 75]
-    ok, away = len(near) - len(hurt), len(party) - len(near)
-    if hurt:
-        out = '🩹 ' + ', '.join(hurt) + ('\n%d other%s healthy' % (ok, '' if ok == 1 else 's') if ok else '')
-    else:
-        out = '💚 ' + ('All %d healthy' % ok if ok > 1 else '%s healthy' % near[0].get('name') if ok else 'Nobody here')
-    return out + ('\n%d in another zone' % away if away else '')
+def bags_party(s, cfg):
+    """Bags on the left, the party on the right, as a block of 31 letters a line: the phone puts
+    fields under each other, but leaves this side by side."""
+    left = [('Bags', s.get('inventory')), ('Prism', s.get('prism_powder')), ('Oil', s.get('silent_oil'))]
+    if cfg['show_gil']:
+        left.append(('Gil', '{:,}'.format(int(s.get('gil') or 0))))
+    left = ['%-5s %s' % (k, '-' if v is None else v) for k, v in left]
+    right = []
+    for p in (s.get('party') or [])[:5]:
+        n = str(p.get('name'))
+        right.append('%-10s %4s' % (cfg['nicknames'].get(n, n)[:10], 'away' if p.get('away') else 'dead' if not p.get('hpp') else '%s%%' % p['hpp']))
+    rows = max(len(left), len(right))
+    left, right = left + [''] * (rows - len(left)), right + [''] * (rows - len(right))
+    return '```\n%s\n```' % '\n'.join(('%-14s  %s' % x).rstrip() for x in zip(left, right)).replace('`', "'")
 
 
 def doing(a):
@@ -1436,7 +1443,7 @@ def setup(cfg):
     if c:
         cfg['channel'] = c
     cur = cfg['characters'] or known
-    c = input('Characters on this PC to always show, with commas [%s]: ' % ', '.join(cur)).strip()
+    c = input('Your characters on this PC, with commas, the main one first [%s]: ' % ', '.join(cur)).strip()
     cfg['characters'] = [x.strip().capitalize() for x in c.split(',') if x.strip()] if c else cur
     save_json(CONFIG, cfg)
     print('\nSaved. "start_bot.bat setup" asks again.\n')
@@ -1460,6 +1467,7 @@ def make_bot(cfg, game):
     buttons = (cfg.get('buttons') or BUTTONS)[:24]
     styles = {'green': discord.ButtonStyle.success, 'red': discord.ButtonStyle.danger, 'blue': discord.ButtonStyle.primary}
     none = discord.AllowedMentions.none()
+    own = list(dict.fromkeys(cfg['characters'] + (cfg['farmers'] if cfg['characters'] else [])))   # the main one first
 
     def cut(s, n):
         return s if len(s) <= n else s[:n - 1] + '…'
@@ -1513,12 +1521,7 @@ def make_bot(cfg, game):
             e.add_field(name=cut(t, 250), value=cut(text, 1000), inline=False)
         if not on:
             return cards
-        bag = '🎒 %s\nPrism Powder %s\nSilent Oil %s' % (s.get('inventory'), s.get('prism_powder'), s.get('silent_oil'))
-        if cfg['show_gil']:
-            bag += '\nGil {:,}'.format(int(s.get('gil') or 0))
-        e.add_field(name='Bags', value=bag)
-        if s.get('party'):
-            e.add_field(name='Party', value=cut(party_line(s['party']), 1000))
+        e.add_field(name='🎒 Bags  ·  👥 Party' if s.get('party') else '🎒 Bags', value=bags_party(s, cfg), inline=False)
         return cards
 
     def cid(name, act):
@@ -1572,6 +1575,7 @@ def make_bot(cfg, game):
             self.restart = self.updating = False
             self.up, self.picks, self.tries, self.camera = {}, {}, {}, asyncio.Lock()
             self.on, self.shoot, self.last_on, self.fails, self.no_window = {}, set(), None, {}, 0
+            self.since, self.extra = {}, None
             self.mtime = os.path.getmtime(__file__)
             self.exit_code = 0
 
@@ -1596,6 +1600,8 @@ def make_bot(cfg, game):
             ids = re.findall(r'\d{15,}', want)
             chans = [c for g in self.guilds for c in g.text_channels]
             c = next((c for c in chans if (c.id == int(ids[-1]) if ids else c.name == want.lstrip('#').lower())), None)
+            if not c and self.state.get('channel'):   # renamed: the one the cards are in
+                c = next((x for x in chans if x.id == self.state['channel']), None)
             if not self.guilds:
                 self.tell('The bot is in no server yet. Open this link to add it:\n  ' + self.invite)
             elif not c:
@@ -1683,7 +1689,7 @@ def make_bot(cfg, game):
             await self.messages(st)
             self.maybe_portrait(st, now)
             if cfg['alerts']:
-                for text in self.watch.step(st, cfg['characters'], now):
+                for text in self.watch.step(st, own, now):
                     await self.alert(text)
             if now < self.next_cards:
                 return
@@ -1693,30 +1699,39 @@ def make_bot(cfg, game):
                 return
             if self.state.get('channel') != self.chan.id:
                 self.state['channel'], self.state['cards'] = self.chan.id, {}
-            # the first card is this PC's: whoever is logged in. Between two characters it stays with
-            # the last one for a few minutes, then goes back to your main character.
-            main = cfg['characters'][0] if cfg['characters'] else None
-            others = [s for n, s in st.items() if n not in cfg['characters'] and age(s, now) <= FRESH]
-            for n in cfg['characters']:
-                top = n
-                if n == main and (n not in st or age(st[n], now) > FRESH):
-                    if others:
-                        top = max(others, key=lambda x: x['updated'])['name']
-                    elif self.last_on in st and self.last_on not in cfg['characters'] and age(st[self.last_on], now) <= 300:
-                        top = self.last_on
-                    others = [s for s in others if s['name'] != top]
-                if n == main:
-                    self.last_on = top
-                await self.show(n, top, st.get(top), now)
-            # a second game window on this PC
-            if others:
-                s = max(others, key=lambda x: x['updated'])
-                await self.show('*', s['name'], s, now)
-            elif self.state['cards'].get('*'):
-                await self.drop('*')
+            # one card for this PC: whoever is logged in. A second one only for a second game window.
+            top, extra = self.on_top(st, now)
+            slot = own[0] if own else 'pc'
+            if top:
+                await self.show(slot, top, st.get(top), now)
+            if extra:
+                await self.show('*', extra, st[extra], now)
+            for k in [k for k in self.state['cards'] if k != slot and not (k == '*' and extra)]:
+                await self.drop(k)
+
+        def on_top(self, st, now):
+            """(who the PC's card shows, who is on in a second window or None)."""
+            live = [n for n, s in st.items() if age(s, now) <= 12]   # Bridge writes every 5 s
+            self.since = {n: self.since.get(n, st[n]['updated']) for n in live}
+            main, last = own[0] if own else None, self.last_on
+            quiet = age(st[last], now) if last in st else 1e9
+            new = [n for n in live if n != last and self.since[n] > now - quiet]
+            if main in live:
+                top = main
+            elif last in live or quiet <= FRESH and not new:   # there, or only changing zones
+                top = last
+            elif live:
+                top = max(new or live, key=lambda n: st[n]['updated'])
+            elif quiet <= 300:   # between two characters
+                top = last
+            else:
+                top = main or max(st, key=lambda n: st[n]['updated'], default=None)
+            more = [n for n in live if n != top] or [n for n in (self.extra,) if n in st and n != top and n != last and age(st[n], now) <= FRESH]
+            self.last_on, self.extra = top, max(more, key=lambda n: st[n]['updated'], default=None)
+            return top, self.extra
 
         async def keep_books(self, st, now):
-            for n in cfg['characters']:
+            for n in own:
                 if n in st and age(st[n], now) <= FRESH:
                     self.ledger.see(n, st[n], farm_info(st[n], now), now)
             if self.ledger.dirty and now >= self.next_save:
@@ -1729,11 +1744,11 @@ def make_bot(cfg, game):
                 if self.state.get('summary_day') != day:
                     self.state['summary_day'] = day
                     save_json(STATE, self.state)
-                    text = self.ledger.summary(cfg['characters'], now)
+                    text = self.ledger.summary(own, now)
                     if text:
                         pics = []
                         try:
-                            for i, n in enumerate(cfg['characters'][:4]):
+                            for i, n in enumerate(own[:4]):
                                 rows = self.ledger.night(n, now)
                                 if rows:
                                     pics.append(('night%d.png' % i, png(night_chart(n, rows)).getvalue()))
@@ -1818,7 +1833,7 @@ def make_bot(cfg, game):
                         await it.response.send_message('That button is from an older version.', ephemeral=True)
                         return
                     b = buttons[i]
-                    if (b.get('farm') or any('{farm}' in c for c in b.get('commands', ()))) and cfg['characters'] and name not in cfg['characters']:
+                    if (b.get('farm') or any('{farm}' in c for c in b.get('commands', ()))) and own and name not in own:
                         await it.response.send_message('%s is not one of your farmers, kupo. If you mean it, type it in Command….' % name, ephemeral=True)
                         return
                     if b.get('show') == 'farm':
@@ -2197,7 +2212,7 @@ def make_bot(cfg, game):
 
         # --- tells and drops ---
         async def messages(self, st):
-            for n in cfg['characters']:
+            for n in own:
                 for l in game.tail('tells', n):
                     if len(l) >= 3 and re.fullmatch(r'[A-Za-z]+', l[1]) and cfg['alerts'] and 'tell' not in cfg['alerts_off']:
                         v = discord.ui.View(timeout=None)

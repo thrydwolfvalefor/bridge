@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.9.1**
+Current version: **1.9.2**
 
 ## Install
 
@@ -98,6 +98,8 @@ You also get a direct message from the bot when:
 3. Run `start_bot.bat` in `addons/Bridge/`. It needs Python 3 (<https://www.python.org/downloads/>) and installs `discord.py` itself. Paste the token (it stays hidden) and press Enter, press Enter again for the channel, and check the character names.
 4. The window shows a link. Open it and add the bot to your server. The cards appear within 15 seconds. If the channel is private, give the bot access to it.
 
+**A second PC of yours:** install Bridge there, copy `data/bot_config.json` from the first PC into its `addons/Bridge/data/` (it holds the token, so keep it off Discord and GitHub), and run `start_bot.bat`. Both PCs use the same bot and the same channel, with one card each. The PC's name is at the bottom of its card, and a card's buttons only reach its own PC. You can rename the channel at any time.
+
 Keep the window open: the bot runs while it is open. To start it with Windows, put a shortcut to `start_bot.bat` in the folder that `shell:startup` opens.
 
 **The token is the bot's password.** It is stored in `data/bot_config.json`, which is not in the release zip or on GitHub. Never post it. If it gets out, choose Reset Token again and run `start_bot.bat setup`.
@@ -133,7 +135,8 @@ In `data/bot_config.json` (restart the bot after a change):
 | Setting | What it is |
 |---|---|
 | `channel` | Channel name or link. |
-| `characters` | Your main characters, the first one first: they send alerts. The first card always shows whoever is logged in on the PC, such as a mule, and goes back to the first character when nobody is. While the card's character is offline, its commands go to the PC, and whoever is logged in there runs them. **Farm DI** and **Restart farm** only work for these characters. |
+| `characters` | Your characters, the main one first: they send alerts and have the farm buttons. The PC has one card, which shows whoever is logged in there, such as a mule, and goes back to the main character when nobody is. A second game window gets a second card. While the card's character is offline, its commands go to the PC, and whoever is logged in there runs them. |
+| `farmers` | Friends' characters that sometimes play on this PC: alerts and farm buttons like your own. |
 | `allowed_users` | User IDs that may press the buttons, besides the bot's owner. |
 | `owner_allowed` | `false`: the bot's owner can't press buttons and gets no alerts here. |
 | `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |
