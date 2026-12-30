@@ -39,7 +39,7 @@ EXIT_SETUP, EXIT_RESTART = 3, 75
 # "farm": "di" starts the Domain Invasion farm (asks first when another farm is running).
 # {farm} = the last farm AA reported (or the last "aa farm ..." sent from Discord).
 # "show": farm / party / gear answer from the status files without sending anything to the game;
-# screen and portrait take screenshots.
+# screen and portrait take screenshots; update gets the newest Bridge, reloads it and restarts the bot.
 # "confirm": asks first. "edit": opens the command box with the text filled in.
 # Your own list: "buttons" in bot_config.json (it replaces this one; 24 at most).
 BUTTONS = [
@@ -56,6 +56,7 @@ BUTTONS = [
     {'label': 'Gear', 'style': 'blue', 'show': 'gear'},
     {'label': 'Screenshot', 'style': 'blue', 'show': 'screen'},
     {'label': 'New portrait', 'style': 'grey', 'show': 'portrait'},
+    {'label': 'Update Bridge', 'style': 'grey', 'show': 'update'},
 ]
 DEFAULTS = {
     'token': '', 'channel': 'ffxi-bridge', 'characters': [],
@@ -905,6 +906,7 @@ def make_bot(cfg, game):
             self.watch, self.owners, self.shown = Watcher(cfg['alerts_off']), set(), {}
             self.chan, self.said, self.next_cards = None, None, 0
             self.ledger, self.next_save = Ledger(self.state), 0
+            self.restart = self.updating = False
             self.up, self.picks, self.tries, self.camera = {}, {}, {}, asyncio.Lock()
             self.mtime = os.path.getmtime(__file__)
             self.exit_code = 0
@@ -950,8 +952,8 @@ def make_bot(cfg, game):
                     log.warning('%s: %s', type(e).__name__, e)
                 except Exception:
                     log.exception('tick')
-                if self.updated():
-                    log.info('bridge_bot.py was updated: restarting.')
+                if self.restart or not self.updating and self.updated():
+                    log.info('Restarting%s.', '' if self.restart else ': bridge_bot.py was updated')
                     self.exit_code = EXIT_RESTART
                     await self.close()
                     return
@@ -1114,6 +1116,8 @@ def make_bot(cfg, game):
                         await self.screenshot(it, name)
                     elif b.get('show') == 'portrait':
                         await self.new_portrait(it, name)
+                    elif b.get('show') == 'update':
+                        await self.update_bridge(it, name)
                     elif 'edit' in b:
                         await it.response.send_modal(CommandBox(self, name, b['edit']))
                     elif b.get('confirm') and not yes:
@@ -1239,6 +1243,41 @@ def make_bot(cfg, game):
                 return
             self.keep_portrait(name, pics[i])
             await it.response.edit_message(content='Done. It will be on the card in a moment, kupo!', attachments=[], view=None)
+
+        async def update_bridge(self, it, name):
+            why = self.offline(name) or ('An update is running already, kupo.' if self.updating else None)
+            if why:
+                await it.response.send_message(why, ephemeral=True)
+                return
+            self.updating = True   # the bot waits with its own restart until it has answered
+            try:
+                await it.response.defer(ephemeral=True, thinking=True)
+                log.info('%s (%s) -> %s: update Bridge', it.user, it.user.id, name)
+                self.watch.quiet[name] = time.time() + QUIET
+                pos, text, end = game.out_size(name), None, time.time() + 60
+                game.send(name, ['bridge update'])
+                while not text and time.time() < end:
+                    await asyncio.sleep(1)
+                    for l in game.out_since(name, pos):
+                        m = re.search(r'\[Bridge\] (v([\d.]+) installed|up to date \(v([\d.]+)|update(?: stopped)?: .*)', l)
+                        if not m:
+                            continue
+                        if m.group(2):
+                            text = 'Bridge is now **v%s**, kupo!' % m.group(2)
+                        elif m.group(3):
+                            game.send(name, ['lua r bridge'])
+                            text = 'You have the newest already (**v%s**). I reloaded it, kupo!' % m.group(3)
+                        else:
+                            await it.edit_original_response(content='The update did not work, kupo:\n```\n%s\n```' % m.group(1)[:1500].replace('`', "'"))
+                            return
+                if not text:
+                    game.withdraw(name, ['bridge update'])
+                    await it.edit_original_response(content='No answer from Bridge, kupo. In the game, try `//lua r bridge`.')
+                    return
+                await it.edit_original_response(content=text + ' The bot restarts now; the card and its buttons are fresh in about 30 seconds.')
+                self.restart = True
+            finally:
+                self.updating = False
 
         async def screenshot(self, it, name):
             # the whole screen, chat included: only for this PC's own people

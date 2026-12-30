@@ -44,10 +44,11 @@ v1.6.0 (Mark, 12-30: "Let's try them out. But the character icon should be autom
 game somehow"): bridge portrait (turns you on the spot and takes four clean screenshots, only when
 standing idle), screenshot png, what you wear now / in TP / at a weapon skill / idle, tells
 (data/tells_<character>.txt) with input /tell for the answer, and drops (data/drops_<character>.txt).
+v1.6.1 (Mark, 12-30: a reload Bridge button): the bot only -- Update Bridge.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.6.0'
+_addon.version = '1.6.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
