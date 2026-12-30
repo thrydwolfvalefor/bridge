@@ -80,10 +80,11 @@ v1.11.0 (Mark, 12-30: Yes for Reraise III and Warp, a Stock Up button, advice ne
 Drop Junk): the bot, and item_notes.txt.
 v1.11.1 (Mark, 12-30: "LOTS of loot I don't need right now"): Drop Junk picks by kind; the bot only.
 v1.11.2 (Mark, 12-30: old answers pile up under the card in Discord on Windows): the bot only.
+v1.11.3 (Mark, 12-30: no ML buttons for Myth, Vayne and Scrache): the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.11.2'
+_addon.version = '1.11.3'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

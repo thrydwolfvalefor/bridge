@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.11.2**
+Current version: **1.11.3**
 
 ## Install
 
@@ -153,7 +153,7 @@ In `data/bot_config.json` (restart the bot after a change):
 | `nicknames`, `places` | Shorter names of friends and zones for the large lines at the top of the card, for example `"King Ranperre's Tomb": "the Tomb"`. |
 | `show_gil` | `true` shows gil on the cards. |
 | `card_seconds` | How often cards are refreshed (10 at least). |
-| `buttons` | Your own buttons, in the format of `BUTTONS` in `bridge_bot.py`. |
+| `buttons` | Your own buttons, in the format of `BUTTONS` in `bridge_bot.py`. A button can have `"not_on": ["Name"]` or `"only_on": ["Name"]` to leave it off some characters' cards. |
 
 What was pressed, and by whom, is in `data/bot.log`.
 

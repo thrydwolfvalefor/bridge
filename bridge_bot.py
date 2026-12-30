@@ -48,6 +48,8 @@ EXIT_SETUP, EXIT_RESTART = 3, 75
 # screen and portrait take screenshots; update gets the newest Bridge, reloads it and restarts the bot.
 # "confirm": asks first. "edit": opens the command box with the text filled in.
 # Your own list: "buttons" in bot_config.json (it replaces this one; 24 at most).
+# "not_on": characters whose card doesn't have the button; "only_on": the only ones that do.
+FRIENDS = ['Mythrandiir', 'Vayne', 'Scracheebrat']   # MuleLogger is not theirs
 BUTTONS = [
     {'label': 'Farm DI', 'style': 'green', 'farm': 'di'},
     {'label': 'Home', 'style': 'blue', 'farm': 'home'},
@@ -55,8 +57,8 @@ BUTTONS = [
     {'label': 'Reload AA', 'style': 'grey', 'commands': ['lua r autoattack']},
     {'label': 'Stop AA', 'style': 'red', 'commands': ['aa stop']},
     {'label': 'GH full', 'style': 'grey', 'commands': ['gh full']},
-    {'label': 'ML smart', 'style': 'grey', 'commands': ['ml smart']},
-    {'label': 'ML login', 'style': 'grey', 'commands': ['ml login']},
+    {'label': 'ML smart', 'style': 'grey', 'commands': ['ml smart'], 'not_on': FRIENDS},
+    {'label': 'ML login', 'style': 'grey', 'commands': ['ml login'], 'not_on': FRIENDS},
     {'label': 'Party & buffs', 'style': 'grey', 'show': 'party'},
     {'label': 'Command…', 'style': 'grey', 'edit': ''},
     {'label': 'Gear', 'style': 'blue', 'show': 'gear'},
@@ -1637,11 +1639,13 @@ def make_bot(cfg, game):
 
     def controls(name):
         v = discord.ui.View(timeout=None)
-        for i, b in enumerate(buttons):
+        for i, b in enumerate(buttons):   # i stays the button's number, also when some are left out
+            if name in b.get('not_on', ()) or b.get('only_on') and name not in b['only_on']:
+                continue
             v.add_item(discord.ui.Button(label=b['label'][:80], style=styles.get(b.get('style'), discord.ButtonStyle.secondary),
-                                         custom_id=cid(name, str(i)), row=i // 5))
+                                         custom_id=cid(name, str(i)), row=len(v.children) // 5))
         if not any('edit' in b and not b['edit'] for b in buttons):   # your own list without it
-            v.add_item(discord.ui.Button(label='Command…', custom_id=cid(name, 'cmd'), row=len(buttons) // 5))
+            v.add_item(discord.ui.Button(label='Command…', custom_id=cid(name, 'cmd'), row=len(v.children) // 5))
         return v
 
     class CommandBox(discord.ui.Modal):
