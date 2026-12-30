@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.11.1**
+Current version: **1.11.2**
 
 ## Install
 
@@ -148,6 +148,7 @@ In `data/bot_config.json` (restart the bot after a change):
 | `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |
 | `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. |
 | `summary` | When to send the morning summary, by this PC's clock (`"08:00"`; `""` for none). It covers the last 12 hours: kills, EP, CP, dragons, farmed items and deaths, with a graph of EP/hr and DPS. |
+| `clear_minutes` | The answers only you can see: a new one deletes the one before, and the last is deleted after this many minutes without use (10; 14 at most; 0 = the last one stays). |
 | `auto_portrait` | `false`: portraits only when you press New portrait. |
 | `nicknames`, `places` | Shorter names of friends and zones for the large lines at the top of the card, for example `"King Ranperre's Tomb": "the Tomb"`. |
 | `show_gil` | `true` shows gil on the cards. |

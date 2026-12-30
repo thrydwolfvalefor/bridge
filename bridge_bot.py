@@ -80,6 +80,7 @@ DEFAULTS = {
     # shorter names for the top of the card; add your own
     'nicknames': {'Mythrandiir': 'Myth', 'Scracheebrat': 'Scrach', 'Shadowhammer': 'Shadow'},
     'places': {"King Ranperre's Tomb": 'the Tomb', 'Mog Garden': 'the Mog Garden'},
+    'clear_minutes': 10,    # answers only you can see are deleted after this long (14 at most, 0 = never)
     'show_gil': False, 'card_seconds': 15, 'buttons': None,
 }
 PORTRAITS = os.path.join(DATA, 'portraits')   # <Name>_<JOB>.png or <Name>.png; your own picture works too
@@ -1652,6 +1653,13 @@ def make_bot(cfg, game):
             self.add_item(self.box)
 
         async def on_submit(self, it):
+            self.bot.later(self.bot.tidy(it))
+            try:
+                await self.go(it)
+            except discord.HTTPException as e:
+                log.warning('box: %s', e)
+
+        async def go(self, it):
             m = re.match(r'/*alert\b\s*(off\b)?\s*(.*)$', self.box.value.strip(), re.I)
             if m:
                 await self.bot.drop_list(it, self.card_of, m.group(2).strip(), bool(m.group(1)))
@@ -1666,6 +1674,13 @@ def make_bot(cfg, game):
             self.add_item(self.box)
 
         async def on_submit(self, it):
+            self.bot.later(self.bot.tidy(it))
+            try:
+                await self.go(it)
+            except discord.HTTPException as e:
+                log.warning('box: %s', e)
+
+        async def go(self, it):
             await self.bot.run_commands(it, self.name, ['input /tell %s %s' % (self.to, self.box.value.strip())], targets_too=True)
 
     class Bot(discord.Client):
@@ -1682,7 +1697,7 @@ def make_bot(cfg, game):
             self.restart = self.updating = False
             self.up, self.picks, self.tries, self.camera = {}, {}, {}, asyncio.Lock()
             self.on, self.shoot, self.last_on, self.fails, self.no_window = {}, set(), None, {}, 0
-            self.since, self.extra, self.junks = {}, None, {}
+            self.since, self.extra, self.junks, self.answers = {}, None, {}, {}
             self.mtime = os.path.getmtime(__file__)
             self.exit_code = 0
 
@@ -1736,10 +1751,13 @@ def make_bot(cfg, game):
                 old = l
                 await asyncio.sleep(0.3)
 
-        def shoot_now(self, n, job):
-            t = asyncio.create_task(self.auto_portrait(n, job, self.fails.get((n, job), 0) >= 2))
-            self.shoot.add(t)
+        def later(self, job):
+            t = asyncio.create_task(job)
+            self.shoot.add(t)   # keeps it alive until it is done
             t.add_done_callback(self.shoot.discard)
+
+        def shoot_now(self, n, job):
+            self.later(self.auto_portrait(n, job, self.fails.get((n, job), 0) >= 2))
 
         def beat(self, now):
             """Tells Bridge that the bot takes portraits, and for whom it has given up."""
@@ -1792,6 +1810,11 @@ def make_bot(cfg, game):
             if now - NEWEST['at'] > 300:
                 NEWEST['at'] = now
                 self.looking = asyncio.create_task(asyncio.to_thread(look_newest))
+            keep = min(14, float(cfg['clear_minutes'] or 0)) * 60   # Discord allows it for 15 min
+            for uid, (it, at) in list(self.answers.items()):
+                if keep and time.time() - at > keep:
+                    del self.answers[uid]
+                    await self.erase(it)
             await self.keep_books(st, now)
             await self.messages(st)
             self.maybe_portrait(st, now)
@@ -1907,12 +1930,35 @@ def make_bot(cfg, game):
                 except discord.HTTPException as e:
                     log.warning('alert to %s not delivered: %s', uid, e)
 
+        async def tidy(self, it):
+            """Only the newest answer stays: Discord on a computer keeps every "only you can see this"
+            message until it is reloaded. A new answer deletes the one before; the last goes in time."""
+            for _ in range(25):   # Discord wants its answer within 3 s
+                if it.response.is_done():
+                    break
+                await asyncio.sleep(0.2)
+            t, kind = it.response.type, discord.InteractionResponseType
+            if t in (kind.channel_message, kind.deferred_channel_message):   # a new message
+                old = self.answers.get(it.user.id)
+                self.answers[it.user.id] = (it, time.time())
+                if old:
+                    await self.erase(old[0])
+            elif t in (kind.message_update, kind.deferred_message_update) and it.user.id in self.answers:   # the same one, still in use
+                self.answers[it.user.id] = (it, time.time())
+
+        async def erase(self, it):
+            try:
+                await it.delete_original_response()
+            except discord.HTTPException:   # dismissed by hand already
+                pass
+
         async def on_interaction(self, it):
             if it.type is not discord.InteractionType.component:
                 return
             p = str((it.data or {}).get('custom_id')).split('|')
             if len(p) != 4 or p[0] != 'bridge' or p[1] != PC:
                 return   # another PC's card
+            self.later(self.tidy(it))
             name, act = p[2], p[3]
             # the card's character is not on: commands go to this PC's inbox (all.txt), and
             # whoever is logged in, or logs in next, runs them
@@ -2269,7 +2315,10 @@ def make_bot(cfg, game):
                     game.withdraw(name, ['bridge update'])
                     await it.edit_original_response(content='No answer from Bridge, kupo. In the game, try `//lua r bridge`.')
                     return
-                await it.edit_original_response(content=text + ' The bot restarts now; the card and its buttons are fresh in about 30 seconds.')
+                try:
+                    await it.edit_original_response(content=text + ' The bot restarts now; the card and its buttons are fresh in about 30 seconds.')
+                except discord.HTTPException:   # another answer took its place
+                    pass
                 self.restart = True
             finally:
                 self.updating = False
