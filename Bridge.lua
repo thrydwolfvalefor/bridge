@@ -81,10 +81,12 @@ Drop Junk): the bot, and item_notes.txt.
 v1.11.1 (Mark, 12-30: "LOTS of loot I don't need right now"): Drop Junk picks by kind; the bot only.
 v1.11.2 (Mark, 12-30: old answers pile up under the card in Discord on Windows): the bot only.
 v1.11.3 (Mark, 12-30: no ML buttons for Myth, Vayne and Scrache): the bot only.
+v1.12.0 (Mark, 12-30: Inventory instead of Drop Junk, an Update AA button): aa update's answers are
+listened to for 90 s.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.11.3'
+_addon.version = '1.12.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -176,7 +178,7 @@ local function run(lines, path)
                     if #rest > 0 then local f = io.open(path, 'w'); if f then f:write(table.concat(rest, '\n') .. '\n'); f:close() end end
                 end
                 out('ran: ' .. l)
-                B.echo = os.clock() + 20
+                B.echo = os.clock() + (c:match('^aa update') and 90 or 20)
                 windower.send_command(l)
                 if self_reload then return end
                 coroutine.sleep(1)
