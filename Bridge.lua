@@ -71,10 +71,12 @@ v1.9.1 (Mark, 12-30: "bridge needs to pause ML so that it can get its screenshot
 taken, 16 s at most, then Bridge sends it. Only while the bot runs.
 v1.9.2 (Mark, 12-30: the party beside the bags on the phone too; friends on this PC, a second PC):
 the bot only.
+v1.9.3 (Mark, 12-30: you in the party list, a Home button instead of Farm status, BAGS and PARTY over
+their columns): the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.9.2'
+_addon.version = '1.9.3'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

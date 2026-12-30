@@ -41,7 +41,7 @@ FARM_STALE = 180    # s without a farm line before "AA stopped reporting"
 QUIET = 300         # s without alerts for a character after a command from Discord
 EXIT_SETUP, EXIT_RESTART = 3, 75
 
-# "farm": "di" starts the Domain Invasion farm (asks first when another farm is running).
+# "farm": "di" starts the Domain Invasion farm, "home" warps home (both ask first when a farm is running).
 # {farm} = the last farm AA reported (or the last "aa farm ..." sent from Discord).
 # "show": farm / party / gear answer from the status files without sending anything to the game;
 # screen and portrait take screenshots; update gets the newest Bridge, reloads it and restarts the bot.
@@ -49,7 +49,7 @@ EXIT_SETUP, EXIT_RESTART = 3, 75
 # Your own list: "buttons" in bot_config.json (it replaces this one; 24 at most).
 BUTTONS = [
     {'label': 'Farm DI', 'style': 'green', 'farm': 'di'},
-    {'label': 'Farm status', 'style': 'blue', 'show': 'farm'},
+    {'label': 'Home', 'style': 'blue', 'farm': 'home'},
     {'label': 'Restart farm', 'style': 'green', 'commands': ['lua r autoattack', 'wait 8', 'aa farm {farm}']},
     {'label': 'Reload AA', 'style': 'grey', 'commands': ['lua r autoattack']},
     {'label': 'Stop AA', 'style': 'red', 'commands': ['aa stop']},
@@ -314,7 +314,7 @@ def first_up(x):
 
 
 def farm_text(f, full=False):
-    """The farm in a few lines (Discord markdown): on the card, and longer for Farm status."""
+    """The farm in a few lines (Discord markdown): on the card, and longer for a "show": "farm" button."""
     if not f.get('item'):   # AA's wording changed, or a farm of another kind
         return '\n'.join(f['lines'])[:300]
     total = max(1, f['total'])
@@ -590,17 +590,24 @@ def abyssea(s, now):
     return max(0, t - now) if t else None
 
 
+def party_list(s):
+    """The party as the game lists it: the character first. Bridge sends only the others."""
+    me = {'name': s.get('name'), 'hpp': s.get('hpp'), 'mpp': s.get('mpp') if s.get('max_mp') else None, 'tp': s.get('tp')}
+    return [me] + (s.get('party') or [])[:5]
+
+
 def bags_party(s, cfg):
     """Bags on the left, the party on the right, as a block of 31 letters a line: the phone puts
     fields under each other, but leaves this side by side."""
-    left = [('Bags', s.get('inventory')), ('Prism', s.get('prism_powder')), ('Oil', s.get('silent_oil'))]
+    left = [('Space', s.get('inventory')), ('Prism', s.get('prism_powder')), ('Oil', s.get('silent_oil'))]
     if cfg['show_gil']:
         left.append(('Gil', '{:,}'.format(int(s.get('gil') or 0))))
     left = ['%-5s %s' % (k, '-' if v is None else v) for k, v in left]
     right = []
-    for p in (s.get('party') or [])[:5]:
+    for p in party_list(s):
         n = str(p.get('name'))
         right.append('%-10s %4s' % (cfg['nicknames'].get(n, n)[:10], 'away' if p.get('away') else 'dead' if not p.get('hpp') else '%s%%' % p['hpp']))
+    left, right = ['BAGS'] + left, ['PARTY'] + right   # in the block, so that they line up
     rows = max(len(left), len(right))
     left, right = left + [''] * (rows - len(left)), right + [''] * (rows - len(right))
     return '```\n%s\n```' % '\n'.join(('%-14s  %s' % x).rstrip() for x in zip(left, right)).replace('`', "'")
@@ -1521,7 +1528,7 @@ def make_bot(cfg, game):
             e.add_field(name=cut(t, 250), value=cut(text, 1000), inline=False)
         if not on:
             return cards
-        e.add_field(name='🎒 Bags  ·  👥 Party' if s.get('party') else '🎒 Bags', value=bags_party(s, cfg), inline=False)
+        e.add_field(name='\u200b', value=bags_party(s, cfg), inline=False)   # the empty name is the space above it
         return cards
 
     def cid(name, act):
@@ -1833,7 +1840,7 @@ def make_bot(cfg, game):
                         await it.response.send_message('That button is from an older version.', ephemeral=True)
                         return
                     b = buttons[i]
-                    if (b.get('farm') or any('{farm}' in c for c in b.get('commands', ()))) and own and name not in own:
+                    if (b.get('farm') == 'di' or any('{farm}' in c for c in b.get('commands', ()))) and own and name not in own:
                         await it.response.send_message('%s is not one of your farmers, kupo. If you mean it, type it in Command….' % name, ephemeral=True)
                         return
                     if b.get('show') == 'farm':
@@ -1842,6 +1849,8 @@ def make_bot(cfg, game):
                         await self.party_status(it, name)
                     elif b.get('farm') == 'di':
                         await self.farm_di(it, name, i, yes)
+                    elif b.get('farm') == 'home':
+                        await self.home(it, to, i, yes)
                     elif b.get('show') == 'gear':
                         await self.gear(it, name)
                     elif b.get('show') == 'screen':
@@ -2253,8 +2262,8 @@ def make_bot(cfg, game):
             s = game.statuses().get(name) or {}
             e = discord.Embed(title='%s - party & buffs' % name, colour=0x3BA55D)
             rows = ['**%s** %s' % (p.get('name'), '(another zone)' if p.get('away') else '💀' if not p.get('hpp') else
-                                   '❤️ %s%%  🪄 %s%%  ⚡ %s' % (p['hpp'], p.get('mpp'), p.get('tp'))) for p in s.get('party') or []]
-            e.add_field(name='Party', value=cut('\n'.join(rows) or 'Nobody else.', 1000), inline=False)
+                                   '❤️ %s%%  🪄 %s%%  ⚡ %s' % (p['hpp'], '-' if p.get('mpp') is None else p['mpp'], p.get('tp'))) for p in (party_list(s) if s else [])]
+            e.add_field(name='Party', value=cut('\n'.join(rows) or 'Not seen yet.', 1000), inline=False)
             b = Counter(map(str, s.get('buffs') or []))
             e.add_field(name='Buffs', value=cut(', '.join(k if n == 1 else '%s x%d' % (k, n) for k, n in b.items()) or 'None.', 1000), inline=False)
             e.set_footer(text='as of ' + time.strftime('%H:%M:%S', time.localtime(s.get('updated') or 0)))
@@ -2278,6 +2287,23 @@ def make_bot(cfg, game):
                 await self.run_commands(it, name, ['aa farm stop', 'wait 3', cmd])
                 return
             await self.run_commands(it, name, [cmd])
+
+        async def home(self, it, name, i, yes):
+            """aa warp: the Warp spell, else the Warp Ring. It ends a fight mode, but not a farm."""
+            now = time.time()
+            s = game.statuses().get(name) or {}
+            f, a = farm_info(s, now), s.get('aa') or {}
+            pop = bool(f and f['running'] and f['age'] < 90)
+            if age(s, now) <= FRESH and (pop or a.get('mode') == 'farm'):
+                if not yes:
+                    v = discord.ui.View(timeout=None)
+                    v.add_item(discord.ui.Button(label='Yes, warp home', style=discord.ButtonStyle.danger, custom_id=cid(name, 'y%d' % i)))
+                    await it.response.send_message('%s is farming %s. Stop that and warp home?' % (
+                        name, many(f['item']) if pop and f.get('item') else farming(a) or 'something'), view=v, ephemeral=True)
+                    return
+                await self.run_commands(it, name, ['aa farm stop', 'wait 3', 'aa warp'])
+                return
+            await self.run_commands(it, name, ['aa warp'])
 
         async def farm_status(self, it, name):
             now = time.time()

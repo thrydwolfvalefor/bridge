@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.9.2**
+Current version: **1.9.3**
 
 ## Install
 
@@ -70,11 +70,13 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags and party. Under each card are buttons: Farm DI, Farm status, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, Party & buffs, Command… for anything else on the allow list, Gear, Screenshot, New portrait and Update Bridge (gets the newest version if there is one, reloads Bridge and restarts the bot). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags and party. Under each card are buttons: Farm DI, Home, Restart farm, Reload AA, Stop AA, GH full, ML smart, ML login, Party & buffs, Command… for anything else on the allow list, Gear, Screenshot, New portrait and Update Bridge (gets the newest version if there is one, reloads Bridge and restarts the bot). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
-**Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm beads`). If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads` do the same. While that farm runs, the card and Farm status also show your dragon totals, once an NPC has told you them: ask for your totals while Bridge is loaded. They are kept in `data/dragons_<Character>.txt`, and kills after that talk show as +N.
+**Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm beads`). If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads` do the same. While that farm runs, the card also shows your dragon totals, once an NPC has told you them: ask for your totals while Bridge is loaded. They are kept in `data/dragons_<Character>.txt`, and kills after that talk show as +N.
 
-**Farm status** shows the farm, how many you have, the loop's progress, the current step and the next three, the pop items still needed, and when the next loop starts. It reads AutoAttack's status file (at most about 30 s old) and sends nothing to the game. For AutoAttack's full text, use Command… with `aa farm status`.
+**Home** warps the character home with AutoAttack's `aa warp`: the Warp spell if it can cast it, else the Warp Ring. If a farm is running, it asks first, then stops the farm. It doesn't warp in the middle of a fight.
+
+The farm's progress is on the card itself. For AutoAttack's full text, use Command… with `aa farm status`. (The old **Farm status** button is still there for your own `buttons` list: `"show": "farm"`.)
 
 You also get a direct message from the bot when:
 
