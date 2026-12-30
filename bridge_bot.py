@@ -267,7 +267,7 @@ class Game:
             field = r'(,?\s*)\b%s(\s*=\s*)(?:"(?:[^"\\]|\\.)*"|[\w.]+)' % k
             if v is None:
                 return re.sub(field, '', line, count=1)
-            v = 'true' if v is True else str(v) if isinstance(v, int) else '"%s"' % v
+            v = str(v).lower() if isinstance(v, bool) else str(v) if isinstance(v, int) else '"%s"' % v
             if re.search(field, line):
                 return re.sub(field, lambda m: m.group(1) + k + m.group(2) + v, line, count=1)
             return re.sub(r'\s*\}(,?\s*)$', lambda m: ', %s = %s}%s' % (k, v, m.group(1)), line, count=1)
@@ -333,6 +333,7 @@ class Game:
             r, (cat, flags) = table.get(i, {}), kinds.get(i, ('', 0))
             x = {'id': i, 'name': names[i][0], 'n': bag.get(i, 0), 'pool': pool.get(i, 0), 'action': r.get('action', '').lower(), 'was': r.get('drop_was', ''),
                  'full': r.get('drop_when_full') == 'true', 'to': r.get('mail_to', ''), 'min': r.get('min_mail', '1'), 'keep': r.get('min_save', '0'),
+                 'bag': r.get('store_bag', '').strip().lower(), 'pull': r.get('PullFromBags') == 'true', 'gear': cat in ('Armor', 'Weapon'),
                  'kind': LOOT.get(r.get('type'), r.get('type') or ('Gear' if cat in ('Armor', 'Weapon') else 'Everything else')), 'flags': flags}
             verdict, why = notes.get(i, ('?', ''))
             gear, rare = cat in ('Armor', 'Weapon'), flags & (RARE | EX)
@@ -419,6 +420,9 @@ class Game:
 
 # item flags
 NOSALE, NODELIVERY, ACCOUNT, EX, RARE = 0x1000, 0x2000, 0x10, 0x4000, 0x8000
+# where GardenHelper's org step can put things
+BAGS = {'case': 'Mog Case', 'satchel': 'Mog Satchel', 'sack': 'Mog Sack', 'safe': 'Mog Safe', 'safe2': 'Mog Safe 2', 'storage': 'Storage', 'locker': 'Mog Locker',
+        'inventory': 'Inventory (stays on you)', 'wardrobe': 'Wardrobe', **{'wardrobe%d' % n: 'Wardrobe %d' % n for n in range(2, 9)}}
 RULES = {'save': ('💾', 'Save'), 'sell': ('💰', 'Sell'), 'drop': ('🗑️', 'Drop'), 'full': ('🎒', 'Drop when full'), 'send': ('✉️', 'Send'),
          'ignore': ('🚫', 'left alone'), '': ('❔', 'no rule')}
 # GardenHelper's item types, in plain words
@@ -428,6 +432,10 @@ LOOT = {'Leather': 'Hides and leather', 'Cook': 'Meat, eggs and other cooking', 
         'Crystals': 'Crystals', 'Geode': 'Geodes and fewells', 'Scroll': 'Scrolls', 'Weapon': 'Gear', 'Armor': 'Gear', 'Gear': 'Gear'}
 # Prism Powder, Silent Oil, Red Curry Bun (+1), Instant Reraise III, Instant Warp: never junk
 SUPPLIES = {4164, 4165, 5759, 5765, 6697, 4181}
+
+
+def bag_name(b):
+    return 'the first bag with room' if b == 'bag_order' else BAGS.get(b, b)
 
 
 def plain(text):
@@ -2552,7 +2560,7 @@ def make_bot(cfg, game):
                 if items is None:
                     await it.edit_original_response(content=auto)
                     return
-                self.junks[key] = {'items': items, 'auto': auto, 'picked': set(), 'done': None, 'note': '', 'show': 'all', 'page': 0, 'ask': None}
+                self.junks[key] = {'items': items, 'auto': auto, 'picked': set(), 'done': None, 'note': '', 'show': 'all', 'page': 0, 'ask': None, 'bag': None, 'pull': None}
                 await it.edit_original_response(**self.bag_view(name, self.junks[key]))
                 return
             k = self.junks.get(key)
@@ -2560,12 +2568,14 @@ def make_bot(cfg, game):
                 await it.response.send_message('That list is gone. Press Inventory again.', ephemeral=True)
                 return
             values = (it.data or {}).get('values') or []
-            if do in ('save', 'sell', 'drop', 'full', 'advice', 'yes', 'to', 'undo'):
+            if do in ('store', 'away', 'sell', 'drop', 'full', 'advice', 'yes', 'to', 'undo'):
                 if do == 'yes':
                     do, sure = k['ask'], True
                 else:
                     sure = False
-                if do == 'to':
+                if do in ('store', 'away'):
+                    await self.bag_apply(it, name, 'save', away=do == 'away')
+                elif do == 'to':
                     await self.bag_apply(it, name, 'send', values[0] if values else '', 1)
                 elif do:
                     await self.bag_apply(it, name, do, sure=sure)
@@ -2586,7 +2596,15 @@ def make_bot(cfg, game):
             elif do == 'pick':   # all that the choice shows, on every page; again = none
                 all_ = {x['id'] for x in self.bag_shown(k)[0]}
                 k['picked'] = k['picked'] - all_ if all_ <= k['picked'] else k['picked'] | all_
-            k['ask'] = 'send' if do == 'send' else None
+            k['ask'] = do if do == 'send' else 'save' if do in ('save', 'bag', 'pull') else None
+            if do == 'save':   # start with how it is now; None = they differ, leave each as it is
+                pick = [x for x in k['items'] if x['id'] in k['picked']]
+                bags, pulls = {x['bag'] for x in pick}, {x['pull'] for x in pick}
+                k['bag'], k['pull'] = bags.pop() if len(bags) == 1 else None, pulls.pop() if len(pulls) == 1 else None
+            elif do == 'bag':
+                k['bag'] = {'-': '', '*': None}.get(values[0], values[0]) if values else None
+            elif do == 'pull':
+                k['pull'] = not k['pull']
             await it.response.edit_message(**self.bag_view(name, k))
 
         def bag_targets(self, name, k):
@@ -2604,7 +2622,7 @@ def make_bot(cfg, game):
                         same[to.lower()] += 1
             return [spelled[t] for t in sorted(n, key=lambda t: (-same[t], -n[t]))][:24]
 
-        async def bag_apply(self, it, name, do, to='', least=1, sure=False):
+        async def bag_apply(self, it, name, do, to='', least=1, sure=False, away=False):
             """Writes the choice into the item table; GardenHelper goes by it from then on."""
             k = self.junks.get((it.user.id, name))
             if not k:
@@ -2634,11 +2652,18 @@ def make_bot(cfg, game):
                     skipped.append("%s (NPCs don't buy it)" % x['name'])
                 elif a == 'send' and flags & NODELIVERY and (not flags & ACCOUNT or to.lower() in {f.lower() for f in FRIENDS}):
                     skipped.append("%s (can't be mailed%s)" % (x['name'], ' to a friend' if flags & ACCOUNT else ''))
+                elif a == 'save' and do == 'save' and (k['bag'] or '').startswith('wardrobe') and not x['gear']:
+                    skipped.append('%s (only gear goes into a wardrobe)' % x['name'])
                 elif a == 'full' and not full_ok:
                     skipped.append('%s (needs GardenHelper v2.62 or newer)' % x['name'])
                 else:
                     was = x['was'] if x['action'] == 'drop' else x['action']
-                    want[x['id']] = {'save': {**clean, 'action': 'save', 'min_save': 0},
+                    stow = {}
+                    if do == 'save':
+                        stow = {f: v for f, v in (('store_bag', k['bag']), ('PullFromBags', k['pull'])) if v is not None}
+                    if x['action'] != 'save':   # a number to keep stays
+                        stow['min_save'] = 0
+                    want[x['id']] = {'save': {**clean, 'action': 'save', **stow},
                                      'sell': {**clean, 'action': 'sell'},
                                      'send': {**clean, 'action': 'send', 'mail_to': to, 'min_mail': least, 'min_save': 0, 'mail_cap': 0},
                                      'drop': {**clean, 'action': 'drop', 'drop_was': was or None},
@@ -2681,6 +2706,13 @@ def make_bot(cfg, game):
                 l = [n for b, n in did if b == a]
                 if l and not self.offline(name):
                     game.send(name, ['gh drop %s %s' % (verb, re.sub(r'[^A-Za-z0-9]+', ' ', l[-1]).strip())])
+            if do == 'save' and did and k['bag']:
+                note.append('📦 Goes to: %s%s.' % (bag_name(k['bag']), ', also out of the other bags' if k['pull'] else ''))
+                if away and not self.offline(name):
+                    game.send(name, ['gh org'])
+                    note.append('GardenHelper puts things away now.')
+                elif not away:
+                    note.append('It is put there at the next `gh org`: the end of `gh full`, or **Put away now**.')
             k['picked'], k['ask'], k['note'] = set(), None, '\n'.join(note)
             await it.response.edit_message(**self.bag_view(name, k))
 
@@ -2705,8 +2737,11 @@ def make_bot(cfg, game):
                 out = RULES[x['action']][1] if x['action'] in RULES else x['action']
                 if x['action'] == 'send':
                     out += ' to %s%s' % (x['to'] or '?', ', %s or more' % x['min'] if x['min'] != '1' else '')
-                elif x['action'] == 'save' and x['keep'] != '0':
-                    out += ' %s, rest %s' % (x['keep'], 'to ' + x['to'] if x['to'] else 'sold')
+                elif x['action'] == 'save':
+                    if x['keep'] != '0':
+                        out += ' %s, rest %s' % (x['keep'], 'to ' + x['to'] if x['to'] else 'sold')
+                    if x['bag']:
+                        out += ' in ' + bag_name(x['bag']) + (' (from all bags)' if x['pull'] else '')
                 return out + (', drop when full' if x['full'] else '')
             if k['ask'] == 'send':
                 v.add_item(sel := discord.ui.Select(custom_id=cid(name, 'j:to'), row=0, placeholder='Send to...'))
@@ -2716,6 +2751,24 @@ def make_bot(cfg, game):
                 button('Back', 'back', row=1)
                 e = discord.Embed(title='Send to whom?', colour=0x5865F2, description=cut(', '.join('**%s**' % x['name'] for x in picked) or 'Nothing is picked yet.', 3000)
                                   + '\n\nIt is mailed as soon as there is 1.')
+                return {'embed': e, 'view': v}
+            if k['ask'] == 'save':
+                v.add_item(sel := discord.ui.Select(custom_id=cid(name, 'j:bag'), row=0, placeholder='Which bag?'))
+                if len({x['bag'] for x in picked}) > 1:
+                    sel.add_option(label='Each as it is now', value='*', default=k['bag'] is None)
+                sel.add_option(label='No bag: stays where it is', value='-', default=k['bag'] == '')
+                sel.add_option(label='First bag with room', value='bag_order', default=k['bag'] == 'bag_order', description='in the order of bag_order in the item table')
+                for b, label in BAGS.items():
+                    if not b.startswith('wardrobe') or picked and all(x['gear'] for x in picked):
+                        sel.add_option(label=label, value=b, default=k['bag'] == b)
+                button('Pull from other bags: %s' % {True: 'Yes', False: 'No', None: 'as now'}[k['pull']], 'pull', 'primary' if k['pull'] else 'secondary', 1)
+                button('Save', 'store', 'success', 2, not picked)
+                button('Save and put away now', 'away', 'success', 2, not (picked and k['bag']))
+                button('Back', 'back', row=2)
+                e = discord.Embed(title='Save in which bag?', colour=0x5865F2, description=cut(', '.join('**%s** (%s)' % (x['name'], now(x)) for x in picked) or 'Nothing is picked yet.', 2500)
+                                  + '\n\n**When:** GardenHelper moves it at its `gh org` step, at the end of `gh full` and ML runs, or now with the button. '
+                                  'Safe, Storage and Locker only work where the game lets you open them.\n'
+                                  '**Pull from other bags:** Yes = also gathers it from your other bags into this one. No = only what is in your inventory.')
                 return {'embed': e, 'view': v}
             if k['ask']:
                 a = k['ask']
@@ -2753,7 +2806,7 @@ def make_bot(cfg, game):
                                    description=cut('now: ' + now(x), 100))
             off = not picked
             for a, style in (('save', 'success'), ('sell', 'primary'), ('drop', 'danger'), ('full', 'danger'), ('send', 'primary')):
-                button(RULES[a][1] + ('…' if a == 'send' else ''), a, style, 2, off)
+                button(RULES[a][1] + ('…' if a in ('send', 'save') else ''), a, style, 2, off)
             button("Claude's advice", 'advice', 'success', 3, off)
             button('Pick all %d' % len(shown) if not shown or not {x['id'] for x in shown} <= k['picked'] else 'Pick none', 'pick', row=3, off=not shown)
             if k['done']:
