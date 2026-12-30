@@ -63,10 +63,11 @@ v1.7.7 (Mark, 12-30: name, jobs, location, activity): the bot only.
 v1.8.0 (Mark, 12-30: backgrounds and a border for the portrait): the bot only.
 v1.8.1 (Mark, 12-30: the pictures were too dark): the bot only.
 v1.8.2 (Mark, 12-30: commands go to the PC, whoever is logged in): the bot only.
+v1.8.3 (Mark, 12-30: GH full, ML smart and ML login run at once): the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.8.2'
+_addon.version = '1.8.3'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
