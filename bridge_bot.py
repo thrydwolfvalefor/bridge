@@ -1765,6 +1765,7 @@ def make_bot(cfg, game):
         head, says_how = headline(s, f, on, now, cfg)
         # bold, not a title or headings: Discord puts a gap after those. Then one empty line.
         top = ['**%s**' % x for x in (name, job_line(s), location(s, cfg), cut(head, 120)) if x]
+        top.append('Updated <t:%d:R>' % int(s.get('updated') or 0))   # only counts in a description, not in the footer
         cards = [e]
         if pic:
             h = discord.Embed(colour=col, description='\n'.join(top))
@@ -1792,13 +1793,16 @@ def make_bot(cfg, game):
             d.insert(0, '🌙 Shutting down: %s' % s['shutdown'])
         if on and pace(s):
             d.append(pace(s))
-        e.description = '\n'.join(top + d + ['Updated <t:%d:R>' % int(s.get('updated') or 0)])
+        e.description = '\n'.join(top + d).strip() or None
         t, text = status_block(s, f, on, now)
         # the top says what is being done; here only how it goes
         t = re.sub(r'Status: (Farming )?', '', t)
         if text != 'Nothing is running.':
             e.add_field(name=cut(t, 250), value=cut(text, 1000), inline=False)
         if not on:
+            if not e.description and not e.fields:   # nothing left for the lower one: Discord refuses it empty
+                cards = cards[:1]
+                cards[0].set_footer(text=foot(s, on))
             return cards
         e.add_field(name='\u200b', value=bags_party(s, cfg), inline=False)   # the empty name is the space above it
         return cards

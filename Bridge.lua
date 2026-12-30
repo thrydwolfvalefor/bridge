@@ -98,10 +98,11 @@ he can act; when the game refuses /shutdown it is sent again after 5 s (was 60 s
 v1.13.4 (Mark, 12-30: a portrait for each job): a missing one 20 s after a job change; the bot only.
 v1.14.0 (Mark, 12-30: "Not Loaded / Updated / Outdated", "Update Addons, and this button would also load
 them", init.txt): //bridge update all; which addons are loaded goes into the status file.
+v1.14.1 (Mark, 12-30: "updated 4 seconds ago" under the name): the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.14.0'
+_addon.version = '1.14.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
