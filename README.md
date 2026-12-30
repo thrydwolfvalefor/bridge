@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.3.0**
+Current version: **1.3.1**
 
 ## Install
 
@@ -49,6 +49,7 @@ The status file holds:
 - `rates`: EP, CP and XP an hour, worked out as PointWatch does (the last 10 minutes);
 - `dps`: party DPS, yours, and each member's, by Scoreboard's damage rules but over the last 10 minutes of fighting, so it differs from Scoreboard's number since its last reset;
 - `aa`: what AutoAttack started (aa fight, pull, assist, or a farm), and `idle`: seconds since you were last in combat;
+- `visitant_end`: when your time in Abyssea runs out (Unix time), while you have Visitant status;
 - party: name, HP%, MP% and TP;
 - `aa_farm`: AutoAttack's farm status. AutoAttack v9.14 and later write it to `autoattack/data/remote/<Character>_farm.txt`.
 
@@ -63,7 +64,7 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, EP/hr, DPS, farm progress, HP / MP, target, bags, party and buffs. Under each card are buttons: Restart farm, Farm status, Reload AA, Top off pots, Stop AA, GH full, ML smart, ML login, and Command… for anything else on the allow list. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target, bags, party and buffs. Under each card are buttons: Restart farm, Farm status, Reload AA, Top off pots, Stop AA, GH full, ML smart, ML login, and Command… for anything else on the allow list. The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
 **Farm status** shows the farm, how many you have, the loop's progress, the current step and the next three, the pop items still needed, and when the next loop starts. It reads AutoAttack's status file (at most about 30 s old) and sends nothing to the game. For AutoAttack's full text, use Command… with `aa farm status`.
 
@@ -75,6 +76,7 @@ You also get a direct message from the bot when:
 | `item` | the farm gets another of its item (at most every 10 min) |
 | `stop` | a farm or AutoAttack stops, or goes quiet for 3 min |
 | `idle` | AutoAttack is on but there was no fight for 5 min |
+| `visitant` | less than 10 min left in Abyssea |
 | `dead` | a character dies |
 | `full` | the inventory is full |
 | `gone`, `back` | a character is offline for 3 min, and when it returns |

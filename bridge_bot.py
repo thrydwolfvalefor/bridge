@@ -50,7 +50,8 @@ DEFAULTS = {
     'token': '', 'channel': 'ffxi-bridge', 'characters': [],
     'allowed_users': [],    # Discord user IDs that may press buttons, besides the bot's owner
     'owner_allowed': True,  # the bot's owner may press buttons / gets the alerts
-    'alerts': True, 'alerts_off': [],   # kinds you don't want: start, item, idle, gone, back, dead, full, stop
+    'alerts': True, 'alerts_off': [],   # kinds you don't want: start, item, idle, gone, back, dead, full, stop,
+                                          # visitant
     'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
     'show_gil': False, 'card_seconds': 15, 'buttons': None,
 }
@@ -282,6 +283,12 @@ def pace(s):
     return ' · '.join(out)
 
 
+def abyssea(s, now):
+    """Seconds of Visitant status left, or None."""
+    t = s.get('visitant_end')
+    return max(0, t - now) if t else None
+
+
 def doing(a):
     return {'fight': 'aa fight', 'pull': 'aa pull', 'assist': 'aa assist', 'farm': 'aa farm'}.get(a.get('mode'), 'AutoAttack')
 
@@ -331,6 +338,8 @@ class Watcher:
         flag('dead', s.get('status') == 'dead', '💀 **%s** has fallen in %s, kupo!' % (n, zone))
         m = re.match(r'(\d+)/(\d+)$', str(s.get('inventory')))
         flag('full', m and int(m.group(2)) > 0 and int(m.group(1)) >= int(m.group(2)), "🎒 **%s**'s bags are stuffed (%s), kupo!" % (n, s.get('inventory')))
+        left = abyssea(s, now)
+        flag('visitant', left is not None and left < 600, '🌀 **%s** has only %d min left in %s, kupo!' % (n, (left or 0) // 60, zone))
         if pace(s) and s.get('idle', 0) < 60:
             fl['pace'] = pace(s)
         tail = '\n' + fl['pace'] if fl.get('pace') else ''
@@ -437,6 +446,9 @@ def make_bot(cfg, game):
         icon = {'engaged': '⚔️', 'dead': '💀', 'resting': '🏕️', 'mount': '🐤', 'chocobo': '🐤', 'event': '💬'}.get(s.get('status'), '🧍')
         if on:
             d = ['%s **%s** in %s' % (icon, first_up(str(s.get('status'))), s.get('zone'))]
+            left = abyssea(s, now)
+            if left is not None:
+                d.append('🌀 Abyssea: **%d min** left (until <t:%d:t>)' % (left // 60, s['visitant_end']))
             v = '❤️ %s%%' % s.get('hpp')
             if s.get('max_mp'):
                 v += '  💧 %s%%' % s.get('mpp')
@@ -666,6 +678,9 @@ def make_bot(cfg, game):
                 return
             live = age(s, now) <= FRESH and f['running'] and f['age'] < 90
             e = discord.Embed(title=farm_title(f), colour=0x3BA55D if live else 0x747F8D, description=cut(farm_text(dict(f, running=live), True), 4000))
+            left = abyssea(s, now)
+            if live and left is not None:
+                e.description += '\n🌀 Abyssea: **%d min** left' % (left // 60)
             if live and pace(s):
                 e.description += '\n' + pace(s)
             if not live:

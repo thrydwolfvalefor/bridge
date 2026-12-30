@@ -31,10 +31,11 @@ status file has rates (EP / CP / XP an hour, PointWatch's formula), dps (Scorebo
 rules, last 10 min of fighting), aa (what AA started) and idle (s since the last fight). Other
 addons can't be read from here, so Bridge measures these itself. The bot: short farm view,
 answers keep their start, moogle-style alerts, the token hidden in setup.
+v1.3.1 (Mark, 12-29: "abyssea time remaining, add that also"): visitant_end in the status file.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.3.0'
+_addon.version = '1.3.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -276,10 +277,53 @@ local function aa_heard(s)
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- v1.3.1: when the Visitant status (Abyssea) ends, os.time(): the buff's own timer when it is
+-- believable (as AA v8.40: over 2 h it isn't Visitant's real one), else the game's "wear off
+-- in / set to / extended by N minutes" lines, else the end time AA keeps on disk
+-- ---------------------------------------------------------------------------
+local VISITANT, V = 285, {}
+windower.register_event('incoming chunk', function(id, data)
+    if id ~= 0x063 or #data < 0xC8 or data:byte(5) ~= 9 then return end
+    V.timer = nil
+    for i = 1, 32 do
+        if u16(data, i * 2 + 6) == VISITANT then
+            local now, wrap = os.time(), 0x100000000 / 60   -- the buff clock wraps
+            local base = 1009810800 + u32(data, i * 4 + 0x44) / 60
+            V.timer = math.floor(base + math.ceil((now - base) / wrap) * wrap)
+        end
+    end
+end)
+local function visitant_heard(s)
+    if not s:find('isitant status', 1, true) then return end
+    local m = tonumber(s:match('wear off in (%d+) minute')) or tonumber(s:match('has been set to (%d+) minute'))
+    if m then V.ends = os.time() + m * 60; return end
+    m = tonumber(s:match('extended by (%d+) minute'))
+    if m and V.ends and V.ends > os.time() then V.ends = math.min(V.ends + m * 60, os.time() + 7200) end
+end
+local function visitant_end(p)
+    local on
+    for _, b in ipairs(p.buffs or {}) do if b == VISITANT then on = true end end
+    if not on then V.ends = nil; return nil end
+    local now = os.time()
+    if V.timer and V.timer > now and V.timer - now <= 7300 then return V.timer end
+    if V.ends then return V.ends end
+    if now >= (V.look or 0) then   -- just (re)loaded
+        V.look, V.disk = now + 30, nil
+        local f = io.open(windower.windower_path .. 'addons/autoattack/data/nav_' .. p.name .. '.lua', 'r')
+        if f then
+            V.disk = tonumber((f:read('*a') or ''):match('%["@visitant_end"%] = (%d+)'))
+            f:close()
+        end
+    end
+    return V.disk and V.disk > now and V.disk <= now + 7300 and V.disk or nil
+end
+
 -- what the addons say after a command
 windower.register_event('incoming text', function(text)
     local s = tostring(text or ''):gsub('[%z\1-\31\127]', '')
     aa_heard(s)
+    visitant_heard(s)
     if os.clock() > B.echo then return end
     if s:find('[AA]', 1, true) or s:find('GardenHelper', 1, true) or s:find('MuleLogger', 1, true)
        or s:find('GearSwap', 1, true) or s:find('Bridge', 1, true) then out('  ' .. s) end
@@ -361,6 +405,7 @@ local function build_status()
     S.rates = {ep = rate(PTS.ep), cp = rate(PTS.cp), xp = rate(PTS.xp)}   -- v1.3.0
     S.dps = dps_now(p.name)
     S.aa = B.aa
+    S.visitant_end = visitant_end(p)   -- v1.3.1
     S.idle = os.time() - D.idle
     -- AA's farm status (written by AutoAttack v9.14+)
     local f = io.open(windower.windower_path .. 'addons/autoattack/data/remote/' .. p.name .. '_farm.txt', 'r')
@@ -383,6 +428,7 @@ end
 -- v1.3.0: another character's numbers are not this one's
 windower.register_event('logout', function()
     PTS.ep, PTS.cp, PTS.xp, D.b, D.fight, B.aa = {}, {}, {}, {}, false, nil
+    V.timer, V.ends, V.disk, V.look = nil, nil, nil, nil
     D.idle = os.time()
 end)
 
