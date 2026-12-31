@@ -138,10 +138,11 @@ carry on by itself).
   v1.22.0  Bot: Farm next on the Gear page (farm_next.json); weapons apart from the gear no set uses.
   v1.22.1  the vorseal recorder hears every NPC and book in the Escha zones; menu pictures (data/vorseal_pics.txt).
   v1.23.0  vorseals: kills, silt and tiers read next to the Escha NPCs without a menu; //bridge vorseals.
+  v1.23.1  //bridge vorseals: kills, NMs, dragons, silt, tiers bought, ready to buy with the price, what is next.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.23.0'
+_addon.version = '1.23.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -183,7 +184,7 @@ end
 local ALLOW_DEFAULT = {
     '^aa$', '^aa%s', '^gh%s', '^gh$', '^ml%s', '^ml$', '^gs%s',
     '^lua [rlu] [%w_%-]+$', '^lua reload [%w_%-]+$', '^lua load [%w_%-]+$', '^lua unload [%w_%-]+$',
-    '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge update all$', '^bridge farm .+$', '^bridge gear move [%d,]+$', '^bridge update all now$', '^bridge status$',
+    '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge update all$', '^bridge farm .+$', '^bridge gear move [%d,]+$', '^bridge vorseals$', '^bridge update all now$', '^bridge status$',
     '^bridge portrait$', '^bridge portrait files$', '^bridge portrait fast$', '^bridge shutdown$', '^bridge shutdown cancel$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
 }
 local function allow_list()
@@ -768,7 +769,40 @@ end)
 -- opening a menu, and says goodbye as "Nothing for now" does (0x05B). Once per visit, then every 10 min.
 VR.order = {'hp', 'acc', 'def', 'atk', 'macc', 'mdef', 'matk', 'dex', 'str', 'int', 'null', 'killer', 'dt', 'spoils', 'rare', 'luck', 'regen', 'refresh', 'acc2'}
 function VR.say(x) windower.add_to_chat(207, '[Bridge] ' .. x) end
-VR.nums = {'silt', 'beads', 'kills', 'nms', 'azi', 'naga', 'quetz', 'at_npc', 'at_book'}
+VR.nums = {'silt', 'beads', 'kills', 'nms', 'azi', 'naga', 'quetz', 'mireu', 'at_npc', 'at_book'}
+VR.dtiers = {1, 5, 10, 20, 40, 60, 80, 100, 160, 240, 360}
+VR.info = {   -- name, silt a tier, what unlocks it, counts for tiers 1 to 11 (BG Wiki; the same table is in the bot)
+    hp = {'HP/MP', 1200, 'kills', {10, 50, 100, 500, 1000, 5000, 10000, 25000, 50000, 75000, 110000}},
+    spoils = {'Spoils', 50000, 'nms', {10, 25, 50, 100, 200, 350, 550, 800, 1100, 1500, 2000}},
+    regen = {'Regen', 1500, 'azi', VR.dtiers}, refresh = {'Refresh', 1500, 'naga', VR.dtiers}, acc2 = {'Accuracy++', 1500, 'quetz', VR.dtiers},
+    acc = {'Acc/Eva', 600}, def = {'DEF', 600}, atk = {'Attack', 600}, macc = {'M.Acc/M.Eva', 600}, mdef = {'M.Def', 600}, matk = {'M.Atk', 600},
+    dex = {'DEX/AGI', 800}, str = {'STR/VIT', 800}, int = {'INT/MND/CHR', 800}, rare = {'Rare Enemy', 1000}, luck = {'Luck', 1000}, killer = {'Killer', 10000}}
+function VR.tell(n)   -- //bridge vorseals: all of it in the chat
+    local t = VR.status(n)
+    if not t then VR.say('vorseals: nothing read yet. Stand next to Affi, Dremi or Shiftrix.'); return end
+    local function c(v) local x = string.format('%d', v or 0); local k; repeat x, k = x:gsub('^(%d+)(%d%d%d)', '%1,%2') until k == 0; return x end
+    if t.at_book then
+        VR.say(string.format('Escha: %s monsters, %s NMs. Azi Dahaka %d, Naga Raja %d, Quetzalcoatl %d, Mireu %d.', c(t.kills), c(t.nms), t.azi or 0, t.naga or 0, t.quetz or 0, t.mireu or 0))
+    end
+    VR.say(string.format('Silt %s, Escha Beads %s.', c(t.silt), c(t.beads)))
+    if not t.tiers then return end
+    local own, ready, nxt = {}, {}, {}
+    for _, k in ipairs(VR.order) do
+        local i, have = VR.info[k], t.tiers[k] or 0
+        if i then
+            own[#own + 1] = i[1] .. ' ' .. have
+            if i[3] and t.at_book then
+                local got, up = t[i[3]] or 0, 0
+                for _, x in ipairs(i[4]) do if got >= x then up = up + 1 end end
+                if up > have then ready[#ready + 1] = string.format('%s tier %d (%s silt)', i[1], up, c((up - have) * i[2])) end
+                if i[4][up + 1] then nxt[#nxt + 1] = string.format('%s %d at %s (%s to go)', i[1], up + 1, c(i[4][up + 1]), c(i[4][up + 1] - got)) end
+            end
+        end
+    end
+    VR.say('Bought: ' .. table.concat(own, ', ') .. '.')
+    VR.say('Ready to buy: ' .. (#ready > 0 and table.concat(ready, ', ') or 'none by kills') .. '.')
+    if #nxt > 0 then VR.say('Next: ' .. table.concat(nxt, ', ') .. '.') end
+end
 local function vr_num(d, at, n)
     local v = 0
     for i = n - 1, 0, -1 do v = v * 256 + (d:byte(at + i) or 0) end
@@ -800,7 +834,7 @@ function VR.learn(name, d)   -- what the first answer says; true when it was one
     if name == 'Register of Deeds' then
         local dragons = vr_num(d, 21, 4)
         new = {beads = vr_num(d, 9, 2), nms = vr_num(d, 11, 2), kills = vr_num(d, 17, 4), azi = dragons % 1024,
-               naga = math.floor(dragons / 1024) % 1024, quetz = math.floor(dragons / 1048576) % 1024, at_book = os.time()}
+               naga = math.floor(dragons / 1024) % 1024, quetz = math.floor(dragons / 1048576) % 1024, mireu = vr_num(d, 29, 4), at_book = os.time()}
         if new.kills < new.nms or new.kills > 9999999 then vr_note('not understood'); return end
     elseif ELVO[name] then
         new = {silt = vr_num(d, 13, 4), at_npc = os.time()}
@@ -1960,9 +1994,7 @@ windower.register_event('addon command', function(cmd, a1, a2, ...)   -- not "ar
     end
     if cmd == 'vorseals' then   -- read them now, if they are in reach
         VR.done, VR.tries, VR.next, VR.loud = {}, 0, 0, true
-        local t = VR.status(me_name() or '')
-        say(t and string.format('vorseals: %s kills, %s NMs; Azi Dahaka %s, Naga Raja %s, Quetzalcoatl %s; silt %s, beads %s.', tostring(t.kills or '?'), tostring(t.nms or '?'), tostring(t.azi or '?'), tostring(t.naga or '?'), tostring(t.quetz or '?'), tostring(t.silt or '?'), tostring(t.beads or '?'))
-            or 'vorseals: nothing read yet. Stand next to Affi, Dremi or Shiftrix.')
+        VR.tell(me_name() or '')
         return
     end
     if cmd == 'here' then U.here(a1, a2, ...)   -- an addon's answer to U.ask

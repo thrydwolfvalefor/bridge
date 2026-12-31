@@ -914,7 +914,8 @@ VORSEALS = {
     'dex': ('DEX / AGI', 800, None, ()), 'str': ('STR / VIT', 800, None, ()), 'int': ('INT / MND / CHR', 800, None, ()),
     'rare': ('Rare Enemy', 1000, None, ()), 'luck': ('Luck', 1000, None, ()), 'killer': ('Killer', 10000, None, ()),
 }
-COUNTS = {'kills': 'Escha kills', 'nms': 'Escha NMs', 'azi': 'Azi Dahaka', 'naga': 'Naga Raja', 'quetz': 'Quetzalcoatl'}
+SHORT_VR = {'acc': 'Acc / Evasion', 'macc': 'M.Acc / M.Eva', 'int': 'INT/MND/CHR', 'mdef': 'Magic Def', 'matk': 'Magic Atk'}
+COUNTS = {'kills': 'monsters', 'nms': 'NMs', 'azi': 'Azi Dahaka', 'naga': 'Naga Raja', 'quetz': 'Quetzalcoatl'}
 
 
 def vorseal_todo(v):
@@ -935,31 +936,32 @@ def vorseal_text(v):
     if not v:
         return ('Nothing read yet, kupo. Stand still for a few seconds next to Affi (Escha - Zi\'Tah), Dremi (Escha - Ru\'Aun) or Shiftrix (Reisenjima): '
                 'Bridge reads them and the Register of Deeds by itself, without a menu.')
-    l, silt = [], v.get('silt') or 0
+    l, silt, todo = [], v.get('silt') or 0, vorseal_todo(v)
+    up = {k: sum((v.get(c) or 0) >= x for x in at) for k, (_, _, c, at) in VORSEALS.items() if c} if v.get('at_book') else {}
     if v.get('at_npc'):
-        l.append('Silt **%s**%s' % (format(silt, ','), ' · Escha Beads **%s**' % format(v['beads'], ',') if v.get('beads') is not None else ''))
-    todo = vorseal_todo(v)
-    if todo:
-        cost = sum((n - have) * VORSEALS[k][1] for k, have, n in todo)
-        l += ['', '**Can be bought now** (%s silt%s)' % (format(cost, ','), '' if silt >= cost else ', more than you have')]
-        l += ['✅ **%s** tier %s' % (VORSEALS[k][0], n if n - have == 1 else '%d to %d' % (have + 1, n)) for k, have, n in todo]
+        l.append('💰 Silt **%s**%s' % (format(silt, ','), ' · Escha Beads **%s**' % format(v['beads'], ',') if v.get('beads') is not None else ''))
     if v.get('at_book'):
+        l.append('⚔️ Monsters **%s** · NMs **%s**' % (format(v.get('kills') or 0, ','), format(v.get('nms') or 0, ',')))
+        l.append('🐉 Azi Dahaka **%d** · Naga Raja **%d** · Quetzalcoatl **%d** · Mireu **%d**' % tuple(v.get(k) or 0 for k in ('azi', 'naga', 'quetz', 'mireu')))
+    if v.get('tiers') and v.get('at_book'):
+        cost = sum((n - have) * VORSEALS[k][1] for k, have, n in todo)
+        l += ['', '**Ready to buy**' + (' (%s silt%s)' % (format(cost, ','), '' if silt >= cost else ', more than you have') if todo else '')]
+        l += ['✅ **%s** tier %s · %s silt' % (VORSEALS[k][0], n if n - have == 1 else '%d to %d' % (have + 1, n), format((n - have) * VORSEALS[k][1], ',')) for k, have, n in todo] or ['Nothing by kills. You have bought all of those you unlocked.']
+    if up:
         l += ['', '**Next unlocks**']
-        for k, (name, _, c, at) in VORSEALS.items():
-            if c:
-                n = v.get(c) or 0
-                nxt = next((x for x in at if x > n), None)
-                i = sum(n >= x for x in at)
-                if nxt:
-                    low = at[i - 1] if i else 0
-                    done = int((n - low) * 10 / (nxt - low))
-                    l.append('**%s** tier %d · %s %s of %s\n%s' % (name, i + 1, COUNTS[c], format(n, ','), format(nxt, ','), '🟩' * done + '⬛' * (10 - done)))
-                else:
-                    l.append('**%s** · all 11 unlocked (%s %s)' % (name, COUNTS[c], format(n, ',')))
+        for k, i in up.items():
+            name, silt1, c, at = VORSEALS[k]
+            n = v.get(c) or 0
+            if i < len(at):
+                low = at[i - 1] if i else 0
+                done = int((n - low) * 10 / (at[i] - low))
+                l.append('%s **%s** tier %d: %s more (%s)' % ('🟩' * done + '⬛' * (10 - done), name, i + 1, format(at[i] - n, ','), COUNTS[c]))
+            else:
+                l.append('🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 **%s**: all 11 unlocked' % name)
     if v.get('tiers'):
-        t = v['tiers']
-        l += ['', '**Your tiers**', ' · '.join('%s **%d**' % (name, t.get(k, 0)) for k, (name, *_) in VORSEALS.items()),
-              '-# The ones not under Next unlocks come from missions, quests and titles. Bridge can\'t see yet when one of those is waiting.']
+        l += ['', '**All vorseals**', '```', '%-13s %6s %8s %9s' % ('', 'Bought', 'Unlocked', 'Silt/tier')]
+        l += ['%-13s %6d %8s %9s' % (SHORT_VR.get(k, name), v['tiers'].get(k, 0), up.get(k, '?'), format(silt1, ',')) for k, (name, silt1, *_) in VORSEALS.items()]
+        l += ['```', '-# ? = unlocked by missions, quests and titles. Bridge can\'t read those yet; Affi, Dremi and Shiftrix show them in their list.']
     at = [v[k] for k in ('at_npc', 'at_book') if v.get(k)]
     l.append('-# Read <t:%d:R>.' % min(at))
     return '\n'.join(l).strip()

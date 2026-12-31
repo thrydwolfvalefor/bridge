@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.23.0**
+Current version: **1.23.1**
 
 ## Install
 
@@ -68,7 +68,7 @@ The status file holds:
 | `//bridge update` | Gets the newest version from this repo and checks each file: its size, that `.lua` files load, and the version. Only then are the files replaced. The old files go to `backups/v<old>/`, and Bridge reloads itself. |
 | `//bridge update check` | Only says whether a newer version is available. |
 | `//bridge farm <farm>` | Sends `aa stop`, then starts that farm. AutoAttack is only reloaded when it doesn't answer or a newer version of it is on the PC. This is what **Restart farm** sends; pressing it again while it is on its way changes nothing. |
-| `//bridge vorseals` | Reads your vorseals and Escha kills now, if you stand next to Affi, Dremi or Shiftrix, and says what was read last. |
+| `//bridge vorseals` | Reads your vorseals and Escha kills now, if you stand next to Affi, Dremi or Shiftrix, and says it all in the chat: monsters, NMs and dragons defeated, silt, tiers bought, what is ready to buy for how much, and what comes next. |
 | `//bridge gear move <ids>` | Puts those pieces (item ids, separated by commas) into a wardrobe with room. This is what **Fix it** on the Gear page sends. |
 | `//bridge update all` | Bridge, AutoAttack, GearSwap, FindAll and GardenHelper, and MuleLogger on a PC with Shadowhammer among the bot's `characters`: loads the ones that are not loaded, updates the ones GitHub has a newer version of (each with its own update command, so files are checked, the old ones kept, and nothing goes back a version), and adds missing `lua load` lines to `scripts/init.txt` (the file before that is `init.txt.bak-addons`; a line you commented out is left alone). Not during a farm, or while GardenHelper or MuleLogger is working; in a fight it waits for the end of it. |
 
