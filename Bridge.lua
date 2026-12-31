@@ -150,10 +150,12 @@ carry on by itself).
   v1.28.1  Bot: Emp Ring says No for a character without it.
   v1.28.2  Escha Beads count up with every dragon. Bot: ITEMS lines up; the Domain Invasion farm in plain words.
   v1.28.3  Bot: Domain Points: 980 (today: 0/100).
+  v1.29.0  Hears where the Domain Invasion dragon is and when it was killed (Unity chat, or the kill
+           itself); the bot posts it in #aa-learnings and every PC's card shows the newest.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.28.3'
+_addon.version = '1.29.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -930,6 +932,43 @@ windower.register_event('incoming text', function(text)
     local today, held = t:match('Domain Points Acquired: (%d+)'), t:match('Domain Points Held: (%d+)')
     if n and today and held and t:sub(1, 1) ~= '[' then VR.dp_set(n, tonumber(held), tonumber(today)) end
 end)
+-- v1.29.0 (Mark, 12-31 03:28: "what about having the BOT post the kill time of the dragon in
+-- aa-learnings?"): the last word on the Domain Invasion: Apururu's lines in Unity chat, or the
+-- kill seen in its zone. The bot shares it (S.di in the status file).
+VR.DI = {[288] = 'Azi Dahaka', [289] = 'Naga Raja', [291] = 'Quetzalcoatl'}
+function VR.di_word(boss, stage)
+    for _, b in pairs(VR.DI) do
+        if b == boss then
+            local d = VR.di
+            if d and d.boss == boss and d.stage == 'dead' and os.time() - d.at < 300 then return end   -- the same kill
+            VR.di = {boss = boss, stage = stage, at = os.time()}
+            return
+        end
+    end
+end
+function VR.di_heard(text)
+    local t = text:gsub('[%c\127-\255]', ' '):gsub('%s+', ' ')
+    if t:match('^%W*Apururu%W') then
+        local b = t:match('says that (.-) could appear around')
+        if b then return VR.di_word(b, 'warn') end
+        b = t:match('appeared in advance of (.-)!')
+        if b then return VR.di_word(b, 'adds') end
+        b = t:match('Have you heard of (.-)%?')
+        if b then return VR.di_word(b, 'boss') end
+        b = t:match('naughty%-waughty (.-) in .- is no more')
+        if b then return VR.di_word(b, 'dead') end
+        return
+    end
+    if not t:find(' defeats ', 1, true) or t:find('[:%(%)%[<{]') then return end   -- nobody's chat
+    local z = windower.ffxi.get_info()
+    local b = z and VR.DI[z.zone]
+    if b and t:match('^%W*%a+ defeats ' .. b .. '%.') then VR.di_word(b, 'dead') end
+end
+windower.register_event('incoming text', VR.di_heard)
+function VR.world(id)
+    local ok, w = pcall(function() return res.servers[id].en end)
+    return ok and w or id and tostring(id) or nil
+end
 -- the charges left on Emporox's Ring (28470, 3 at most): the second byte of what the item carries
 function VR.ring(items)
     for _, b in ipairs({'inventory', 'wardrobe', 'wardrobe2', 'wardrobe3', 'wardrobe4', 'wardrobe5', 'wardrobe6', 'wardrobe7', 'wardrobe8', 'satchel', 'sack', 'case'}) do
@@ -1328,6 +1367,7 @@ local function build_status()
     S.dragons = dr_status(p.name)   -- v1.5.1
     S.vorseals = VR.status(p.name)   -- v1.23.0
     S.domain, S.emp_ring = VR.dp_status(p.name), VR.ring(items)   -- v1.28.0
+    S.di, S.world = VR.di, VR.world(info.server)   -- v1.29.0
     S.gear, S.ffxi_path = gear_status(p.status), windower.ffxi_path   -- v1.6.0
     S.aa, S.gear_at = B.aa, M.at
     S.visitant_end = visitant_end(p)   -- v1.3.1

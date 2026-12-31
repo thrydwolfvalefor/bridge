@@ -28,6 +28,7 @@ import sys
 import time
 import urllib.request
 import zipfile
+import zlib
 from collections import Counter
 
 import gear_review
@@ -108,6 +109,7 @@ DEFAULTS = {
     # v1.16.0: AutoAttack's learning from every PC back to the one that builds the releases
     'learn_channel': 'aa-learnings',   # a private channel only the bot can see
     'learn_sync_dir': '',              # the release PC's sync folder ('' = the usual OneDrive one)
+    'share_di': True,                  # v1.29.0: post Domain Invasion news there
 }
 # v1.16.0 (Mark, 12-30 16:28: "a way to get all the learnings from Joe and Bugsy's PCs for auto attack
 # back to my PC ... mob locations, NM spawn timers, and IDs ... navigation points and tricks to get out
@@ -1100,6 +1102,49 @@ def vorseal_line(v, dragons=()):
     if v.get('at_book'):
         l.append('⚔️ Escha: %s mobs · %s NMs · 🐉 Azi %d · Naga %d · Quetz %d' % (format(v.get('kills') or 0, ','), format(v.get('nms') or 0, ','), n['azi'], n['naga'], n['quetz']))
     return '\n'.join(l)
+
+
+# v1.29.0 (Mark, 12-31 03:21: "how could I shared the current DI location, or at least the last DI and
+# when it was killed?"; 03:28: "what about having the BOT post the kill time of the dragon in
+# aa-learnings?"): one message a dragon in #aa-learnings, brought up to date from the first word to
+# the kill by whichever PC hears it; every PC's bot reads the newest one there for its own card.
+DRAGONS = {'Azi Dahaka': "Escha Zi'Tah", 'Naga Raja': "Escha Ru'Aun", 'Quetzalcoatl': 'Reisenjima'}   # in their order
+DI_SAYS = {'warn': 'could appear soon', 'adds': 'its monsters are up', 'boss': 'is up', 'dead': 'killed'}
+DI_RANK = list(DI_SAYS)
+
+
+def di_post(d):
+    return '🐲 **%s** %s <t:%d:t> · %s · %s' % (d['boss'], DI_SAYS[d['stage']], d['at'], DRAGONS[d['boss']], d['world'])
+
+
+def di_read(text):
+    m = re.fullmatch(r'🐲 \*\*(.+?)\*\* (.+?) <t:(\d+):t> · .+? · (\w+)', text or '')
+    stage = m and next((k for k, v in DI_SAYS.items() if v == m.group(2)), None)
+    if not stage or m.group(1) not in DRAGONS:
+        return None
+    return {'boss': m.group(1), 'stage': stage, 'at': int(m.group(3)), 'world': m.group(4)}
+
+
+def di_new(d, old):
+    """Is d news after old? 'post' a new message, 'edit' the one there, or None."""
+    if not old or d['boss'] != old['boss']:
+        return 'post' if not old or d['at'] > old['at'] else None
+    if abs(d['at'] - old['at']) < 1800 and old['stage'] != 'dead':   # the same dragon, further on
+        return 'edit' if DI_RANK.index(d['stage']) > DI_RANK.index(old['stage']) else None
+    return 'post' if d['at'] - old['at'] > 300 else None
+
+
+def di_line(d, now):
+    if not d or now - d['at'] > (10800 if d['stage'] == 'dead' else 1800):
+        return ''
+    if d['stage'] != 'dead':
+        return '🐲 DI: **%s** %s in %s (<t:%d:R>)' % (d['boss'], DI_SAYS[d['stage']], DRAGONS[d['boss']], d['at'])
+    t = '🐲 DI: %s killed <t:%d:R>' % (d['boss'], d['at'])
+    if now - d['at'] < 1400:   # they take turns, 10 to 23 minutes apart
+        l = list(DRAGONS)
+        n = l[(l.index(d['boss']) + 1) % 3]
+        t += ' · next: **%s** in %s' % (n, DRAGONS[n])
+    return t
 
 
 def domain_line(d, now):
@@ -2363,6 +2408,9 @@ def make_bot(cfg, game):
             low += '\n' + vorseal_line(s['vorseals'], s.get('dragons'))
         if domain_line(s.get('domain'), now):
             low += '\n' + domain_line(s['domain'], now)
+        di = di_line(marks['di'].get(s.get('world')), now)
+        if di and not (f and f['di'] and f['running']):   # the farm says it itself
+            low += '\n' + di
         e.add_field(name='\u200b', value=low, inline=False)   # the empty name is the space above it
         return cards
 
@@ -2461,6 +2509,8 @@ def make_bot(cfg, game):
             self.watch, self.owners, self.shown = Watcher(cfg['alerts_off'], cfg['low']), set(), {}
             self.chan, self.said, self.next_cards, self.next_plates = None, None, 0, 0
             marks['mute'] = self.state.get('mute_until') or 0
+            marks['di'] = self.state.setdefault('di', {})
+            self.di_t, self.di_off = 0, False
             self.card_chans, self.friends_all = set(), 0
             self.gear_bad = {}
             self.after = None   # the farm that starts again after an update
@@ -2554,6 +2604,15 @@ def make_bot(cfg, game):
                     log.warning('AA learnings: %s: %s', type(e).__name__, e)
                 except Exception:
                     log.exception('learn')
+                try:   # v1.29.0
+                    await self.share_di(time.time())
+                except (discord.HTTPException, OSError, asyncio.TimeoutError) as e:
+                    if not self.di_off:   # said once, not every minute
+                        log.warning('Domain Invasion news: %s: %s', type(e).__name__, e)
+                    self.di_off, self.di_t = True, time.time() + 300
+                except Exception:
+                    log.exception('share_di')
+                    self.di_t = time.time() + 300
                 if self.restart or not self.updating and self.updated():
                     log.info('Restarting%s.', '' if self.restart else ': bridge_bot.py was updated')
                     self.exit_code = EXIT_RESTART
@@ -2579,6 +2638,44 @@ def make_bot(cfg, game):
             ids = re.findall(r'\d{15,}', want)
             chans = [c for g in self.guilds for c in g.text_channels]
             return next((c for c in chans if (c.id == int(ids[-1]) if ids else c.name == want.lstrip('#').lower())), None)
+
+        async def share_di(self, now):
+            """v1.29.0: the newest word on the Domain Invasion, from and to every PC."""
+            known, news = self.state['di'], []
+            for s in game.statuses().values():
+                d, w = s.get('di'), s.get('world')
+                if d and w and d.get('boss') in DRAGONS and d.get('stage') in DI_SAYS and -60 < now - d['at'] < 1800:
+                    d = {'boss': d['boss'], 'stage': d['stage'], 'at': int(d['at']), 'world': re.sub(r'\W', '', str(w))}
+                    if di_new(d, known.get(d['world'])):
+                        news.append(d)
+            if now < self.di_t and not (news and not self.di_off):
+                return
+            self.di_t = now + 60
+            ch = self.learn_chan() if cfg['share_di'] else None
+            if ch and news:   # two PCs hear the same line at once: not both in the same moment
+                await asyncio.sleep(zlib.crc32(PC.encode()) % 40 / 10)
+            posts, before = {}, dict(known)
+            if ch:
+                async for m in ch.history(limit=30):   # newest first
+                    d = di_read(m.content) if m.author.id == self.user.id else None
+                    if d and d['world'] not in posts:
+                        posts[d['world']] = m
+                        if di_new(d, known.get(d['world'])):
+                            known[d['world']] = d
+            for d in sorted(news, key=lambda d: d['at']):
+                how = di_new(d, known.get(d['world']))
+                if not how:
+                    continue
+                m = posts.get(d['world'])
+                if ch and how == 'edit' and m and di_new(d, di_read(m.content)) == 'edit':
+                    await m.edit(content=di_post(d))
+                elif ch:
+                    posts[d['world']] = await ch.send(di_post(d), silent=True)
+                known[d['world']] = d   # only now: a post that failed is tried again
+            self.di_off = False
+            if known != before:
+                self.next_cards = 0
+                save_json(STATE, self.state)
 
         async def learn(self, now):
             """v1.16.0: AutoAttack's learning: posted from a friend's PC, taken in on the release PC."""
