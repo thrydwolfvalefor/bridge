@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.20.0**
+Current version: **1.20.1**
 
 ## Install
 
@@ -67,7 +67,7 @@ The status file holds:
 | `//bridge status` | Writes the status file now. |
 | `//bridge update` | Gets the newest version from this repo and checks each file: its size, that `.lua` files load, and the version. Only then are the files replaced. The old files go to `backups/v<old>/`, and Bridge reloads itself. |
 | `//bridge update check` | Only says whether a newer version is available. |
-| `//bridge farm <farm>` | Reloads AutoAttack, waits until it answers, and starts that farm. This is what **Restart farm** sends; pressing it again while it is on its way changes nothing. |
+| `//bridge farm <farm>` | Sends `aa stop`, then starts that farm. AutoAttack is only reloaded when it doesn't answer or a newer version of it is on the PC. This is what **Restart farm** sends; pressing it again while it is on its way changes nothing. |
 | `//bridge update all` | Bridge, AutoAttack, GearSwap, FindAll and GardenHelper, and MuleLogger on a PC with Shadowhammer among the bot's `characters`: loads the ones that are not loaded, updates the ones GitHub has a newer version of (each with its own update command, so files are checked, the old ones kept, and nothing goes back a version), and adds missing `lua load` lines to `scripts/init.txt` (the file before that is `init.txt.bak-addons`; a line you commented out is left alone). Not during a farm, or while GardenHelper or MuleLogger is working; in a fight it waits for the end of it. |
 
 ## Discord bot

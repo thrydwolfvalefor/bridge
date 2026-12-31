@@ -21,7 +21,7 @@ Claude on your PC). Mark, 12-29: "let's build bridge".
   //bridge update check    only says whether a newer version is there
   //bridge update all      Bridge, AutoAttack, GearSwap, FindAll, GardenHelper (and MuleLogger on
                            Shadowhammer's PCs): loads what is not loaded, gets what is newer on GitHub, adds what is missing to scripts/init.txt
-  //bridge farm <farm>      reloads AutoAttack and starts that farm once it answers
+  //bridge farm <farm>      aa stop, then that farm (reloads AutoAttack only when it doesn't answer)
   //bridge shutdown         finishes the fight, warps out, goes to the Mog Garden (AutoAttack does
                            both trips), then /shutdown; //bridge shutdown cancel stops that
 
@@ -129,10 +129,12 @@ button; the bot only.
 v1.20.0 (Mark, 12-30 20:57: Restart farm did nothing after an update, pressed over and over): //bridge farm
 <farm>. Each press reloaded AutoAttack and so stopped the farm of the press before, 8 s were not always
 enough for it to load, and what was under way got lost when the update reloaded Bridge.
+v1.20.1 (Mark, 12-30 21:10: "AA stop and then farm restart is all that's needed"): //bridge farm reloads
+AutoAttack only when it doesn't answer or its file is newer than what runs.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.20.0'
+_addon.version = '1.20.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -1360,23 +1362,23 @@ function U.run(now)
     local why = not me_name() and 'nobody is logged in' or (at_it and 'already at it') or (Z.step and 'the shutdown is on its way')
         or (B.shooting and 'a portrait is being taken') or (not now and U.farm() and 'a farm is running, stop it first')
         or (not now and #U.lines >= 4 and os.clock() - U.lines[1] < 60 and 'GardenHelper or MuleLogger is at work, try again when they are done')
-    if why and why ~= 'already at it' and R.next and not R.next.reload then R.clear() end   -- the farm wasn't stopped
+    if why and why ~= 'already at it' and R.next and not R.next.restart then R.clear() end   -- the farm wasn't stopped
     if why then say('addons: not now (' .. why .. ')'); out('addons done: not now, ' .. why); return end
     U.busy = os.clock()   -- a time, so an error can't block it for good
     coroutine.schedule(function()
         local e = U.go(now)
         U.busy, U.now, U.t = nil, nil, 0
         if e then
-            if R.next and not R.next.reload then R.clear() end
+            if R.next and not R.next.restart then R.clear() end
             say('addons: ' .. e); out('addons done: ' .. e)
         end
     end, 0)
 end
 
 -- ---------------------------------------------------------------------------
--- v1.20.0: //bridge farm <farm> -- reloads AutoAttack, waits until it answers (not a fixed time) and
--- starts the farm, again if AA says nothing. "after <farm>": once the update under way is done, no
--- reload. One at a time: pressed again it changes nothing. Kept in a file, so that it goes on when
+-- v1.20.0: //bridge farm <farm> -- aa stop, then the farm, again if AA says nothing (v1.20.1: AA is only
+-- reloaded when it doesn't answer or has a newer file; then this waits until it is there). "after <farm>": once the update under way is done, no
+-- stop. One at a time: pressed again it changes nothing. Kept in a file, so that it goes on when
 -- Bridge itself is reloaded.
 -- ---------------------------------------------------------------------------
 R.file = DIR .. 'farm_next.txt'
@@ -1395,7 +1397,7 @@ function R.set(farm, after)
     if R.next and R.next.farm == farm and os.time() - R.next.at < 300 then return R.say(farm .. ' is being started already, one moment.') end
     R.gen = (R.gen or 0) + 1
     R.on = nil
-    R.next = {who = n, farm = farm, reload = not after, at = os.time(), t = os.clock() + (after and 5 or 0)}
+    R.next = {who = n, farm = farm, restart = not after, at = os.time(), t = os.clock() + (after and 5 or 0)}
     local f = io.open(R.file, 'w')
     if f then f:write(table.concat({n, farm, after and 0 or 1, os.time()}, '|') .. '\n'); f:close() end
     if after then R.say(farm .. ' starts again after the update.') end
@@ -1404,19 +1406,46 @@ function R.load()   -- what was on its way when Bridge was reloaded
     local f = io.open(R.file, 'r')
     if not f then return end
     local n, farm, rl, at = (f:read('*l') or ''):match('^([^|]+)|([^|]+)|(%d)|(%d+)$'); f:close()
-    if n and os.time() - tonumber(at) < 900 then R.next = {who = n, farm = farm, reload = rl == '1', at = tonumber(at), t = os.clock() + 5}
+    if n and os.time() - tonumber(at) < 900 then R.next = {who = n, farm = farm, restart = rl == '1', at = tonumber(at), t = os.clock() + 5}
     else os.remove(R.file) end
 end
 function R.go(j, gen)
     local aa
     for _, a in ipairs(U.all) do if a.name == 'AutoAttack' then aa = a end end
     local function mine() return R.next == j and R.gen == gen and me_name() == j.who end
-    if j.reload then
-        R.say('reloading AutoAttack, then ' .. j.farm .. '.')
-        windower.send_command('lua r autoattack')
-    end
     if not U.way then U.look() end
-    local up = U.wait(aa, nil, 15)
+    local function start(tries)   -- the farm command until AA says something about a farm
+        for n = 1, tries do
+            if not mine() then return end
+            R.ack, R.listen = nil, true
+            windower.send_command('aa farm ' .. j.farm)
+            for _ = 1, 24 do
+                coroutine.sleep(0.5)
+                if R.ack or not mine() then break end
+            end
+            R.listen = nil
+            if R.ack == 'on' and j.restart and n < tries then   -- the old one still runs
+                windower.send_command('aa stop')
+                coroutine.sleep(3)
+            elseif R.ack then return true end
+        end
+    end
+    -- AA is there: aa stop is all it takes. A reload only when it doesn't answer, or its file is newer.
+    local up = U.wait(aa, nil, 5)
+    if not mine() then return end
+    if up and (U.way ~= 'ask' or U.loaded(aa) == U.disk(aa)) then
+        if j.restart then
+            R.say('stopping AutoAttack, then ' .. j.farm .. '.')
+            windower.send_command('aa stop')
+            coroutine.sleep(3)
+        end
+        if start(2) then return j.farm .. ' is on its way.' end
+        if not mine() then return end
+    end
+    R.say((up and 'AutoAttack needs a reload' or 'AutoAttack does not answer, reloading it') .. ', then ' .. j.farm .. '.')
+    windower.send_command('lua r autoattack')
+    coroutine.sleep(2)   -- an answer of the old one may still come in
+    up = U.wait(aa, nil, 15)
     if not mine() then return end
     if not up then
         windower.send_command('lua load autoattack')
@@ -1425,18 +1454,7 @@ function R.go(j, gen)
     end
     if not up then return 'AutoAttack does not answer, so ' .. j.farm .. ' was not started.' end
     coroutine.sleep(U.way and 2 or 6)
-    for _ = 1, 3 do
-        if not mine() then return end
-        R.ack = nil
-        R.listen = true
-        windower.send_command('aa farm ' .. j.farm)
-        for _ = 1, 24 do
-            coroutine.sleep(0.5)
-            if R.ack or not mine() then break end
-        end
-        R.listen = nil
-        if R.ack then return j.farm .. ' is on its way.' end
-    end
+    if start(3) then return j.farm .. ' is on its way.' end
     return mine() and 'AutoAttack said nothing to "aa farm ' .. j.farm .. '".' or nil
 end
 function R.tick(now)
@@ -1456,7 +1474,9 @@ end
 function R.heard(s)
     if not R.listen or not s:find('[AA]', 1, true) then return end
     local l = s:lower()
-    if (l:find('farm', 1, true) or l:find('plan for', 1, true)) and not l:find('stopped', 1, true) then R.ack = true end
+    if (l:find('farm', 1, true) or l:find('plan for', 1, true)) and not l:find('stopped', 1, true) then
+        R.ack = l:find('already running', 1, true) and 'on' or 'new'
+    end
 end
 R.load()
 
