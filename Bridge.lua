@@ -143,10 +143,11 @@ carry on by itself).
   v1.24.0  vorseals: what is unlocked is read too; silt and beads also from the currency menu.
   v1.25.0  vorseals: the NMs in the book of each zone; the bot shows what unlocks more (vorseals.py).
   v1.26.0  the vorseal reading can't get you stuck in a menu any more: see VR.ask.
+  v1.26.1  no vorseal reading while AutoAttack farms or fights: it talks to the same NPCs.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.26.0'
+_addon.version = '1.26.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -918,18 +919,16 @@ function VR.w4(n) return VR.w2(n % 65536) .. VR.w2(math.floor(n / 65536)) end
 -- v1.26.0 (12-31 01:52: Mark clicked the book while Bridge was reading; the two talks overlapped, Dremi's was
 -- never closed and the character stayed "in a menu"): one talk at a time, each step only after the server
 -- closed the one before (0x052), never while someone is about to click, and what stays open gets closed.
-VR.busy, VR.since = -99, 0   -- busy: the last click or choice of anyone; since: when you came into the zone
+VR.busy, VR.since, VR.mine = -99, 0, 0   -- mine: packets of ours on their way out; busy: the last click or choice of anyone; since: when you came into the zone
 function VR.ask(m)
     VR.wait = {id = m.id, index = m.index, name = m.name, at = os.clock()}
-    VR.own = true
+    VR.mine = VR.mine + 1
     windower.packets.inject_outgoing(0x01A, string.char(0x1A, 0x0E, 0, 0) .. VR.w4(m.id) .. VR.w2(m.index) .. ('\0'):rep(18))
-    VR.own = nil
 end
 function VR.choose(w, choice)   -- a choice the way the game sends it on its own; nil = "Nothing for now", the end
-    VR.own = true
+    VR.mine = VR.mine + 1
     windower.packets.inject_outgoing(0x05B, string.char(0x5B, 0x0A, 0, 0) .. VR.w4(w.id) .. (choice and VR.w4(choice) or string.char(0, 0, 0, 0x40)) ..
         VR.w2(w.index) .. string.char(choice and 1 or 0, 0) .. w.zone .. w.menu)
-    VR.own = nil
     w.step, w.at = choice, os.clock()
 end
 function VR.bye(ok)   -- closed for good when the server's 0x052 comes
@@ -982,8 +981,8 @@ windower.register_event('incoming chunk', function(id, data, _, injected)
     if m and z and VR.zones[z.zone] and (ELVO[m.name] or m.name == 'Register of Deeds') and VR.learn(m.name, data) then VR.done[m.name] = os.clock() end
 end)
 windower.register_event('outgoing chunk', function(id, data, _, injected)
-    if VR.own or (id ~= 0x01A and id ~= 0x05B) then return end
-    if injected and VR.wait and vr_num(data, 5, 4) == VR.wait.id then return end   -- ours
+    if id ~= 0x01A and id ~= 0x05B then return end
+    if injected and VR.mine > 0 then VR.mine = VR.mine - 1; return end   -- ours, not another addon's
     if id == 0x01A and vr_num(data, 11, 2) ~= 0 then return end
     VR.busy = os.clock()   -- you, or another addon
     if id == 0x01A then
@@ -1000,6 +999,17 @@ windower.register_event('zone change', function()
     VR.done, VR.wait, VR.open, VR.yours, VR.tries, VR.loud, VR.stuck = {}, nil, nil, nil, 0, nil, nil
     VR.since, VR.busy = os.clock(), os.clock()
 end)
+-- AutoAttack at work (a farm, a fight, pulling): it talks to these NPCs itself, for the Elvorseal. 12-31, 02:01:
+-- both at once, and the bead farm hung at Shiftrix.
+function VR.working()
+    if B.aa and B.aa.mode then return true end
+    local n = me_name()
+    local f = n and io.open(windower.windower_path .. 'addons/autoattack/data/remote/' .. n .. '_farm.txt', 'r')
+    local l = f and f:read('*l') or ''
+    if f then f:close() end
+    local y, mo, d, h, mi, sec = l:match('^(%d+)-(%d+)-(%d+) (%d+):(%d+):(%d+) running')
+    return y ~= nil and math.abs(os.time() - os.time({year = y, month = mo, day = d, hour = h, min = mi, sec = sec})) < 300
+end
 function VR.tick(now)
     if now < VR.next then return end
     VR.next = now + 0.5
@@ -1039,6 +1049,11 @@ function VR.tick(now)
     if VR.x ~= me.x or VR.y ~= me.y or p.status ~= 0 or z.menu_open then VR.x, VR.y, VR.still = me.x, me.y, now; return end
     if Z.step or now - (VR.still or now) < (VR.loud and 0.5 or 4) or now - VR.busy < 5 or now - VR.since < (VR.loud and 5 or 20) then return end
     if not VR.loud and t and (ELVO[t.name] or t.name == 'Register of Deeds') then return end   -- about to be clicked
+    if VR.working() then
+        VR.next = now + 5
+        if VR.loud then VR.loud = nil; VR.say('vorseals: AutoAttack is at work; read them when it is done.') end
+        return
+    end
     for _, n in ipairs({'Register of Deeds', 'Affi', 'Dremi', 'Shiftrix'}) do
         if not VR.done[n] then   -- once a visit
             local m = windower.ffxi.get_mob_by_name(n)

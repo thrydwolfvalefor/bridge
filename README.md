@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.26.0**
+Current version: **1.26.1**
 
 ## Install
 
@@ -86,7 +86,7 @@ The status file holds:
 
 **Gear** shows what you have on, and what you last had on for TP, weapon skills and idle. The review compares your bags with the character's GearSwap files (`GearSwap/data/<Name>_<JOB>.lua`), for any job in the menu: **To move** (set pieces in a satchel, sack, case, safe or on a storage slip), **Missing** (named in a set, but you don't have them), **Not needed** (no set and no addon names them, and no other job you have leveled wears them), **Upgrades** (the same piece exists with a higher +) and **Wardrobe space**. Weapons are listed apart, because GearSwap files rarely name them. **Farm next** is a hand-written list per character and job (`farm_next.json`) of what to get next, where and why; it counts what you have of the gil, currencies (from FindAll's `//find cur`) and items it takes, and ticks off what you own by now. **Fix it** puts what is in reach into a wardrobe, **Clear inventory** does that with set pieces in your inventory. Nothing is ever dropped or sold from here. When a set piece ends up in the wrong bag, you get an alert with a Fix it button.
 
-**Vorseals** shows your silt, Escha kills and dragon totals, which tiers can be bought and how far the next ones are. Bridge reads them without opening a menu when you stand still next to Affi, Dremi or Shiftrix and the Register of Deeds (once per visit; not while you have one of them targeted). **Unstick** closes a menu the character hangs in (`aa nav unstick`). The menu under it shows what unlocks more of each: the missions, quests, titles and NMs still to do, from FindAll's quest log, the book and BG Wiki's list (`vorseals.py`).
+**Vorseals** shows your silt, Escha kills and dragon totals, which tiers can be bought and how far the next ones are. Bridge reads them without opening a menu when you stand still next to Affi, Dremi or Shiftrix and the Register of Deeds (once per visit; not while you have one of them targeted, and never while AutoAttack farms or fights). **Unstick** closes a menu the character hangs in (`aa nav unstick`). The menu under it shows what unlocks more of each: the missions, quests, titles and NMs still to do, from FindAll's quest log, the book and BG Wiki's list (`vorseals.py`).
 
 **Friends** shows everyone whose PC runs Bridge and this bot on the server: job, place, what they are doing, farm progress, EP/hr, or since when they are offline. It reads the cards the PCs post, only in channels that whoever presses it can see too.
 
