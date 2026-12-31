@@ -84,6 +84,7 @@ BUTTONS = [
     {'label': 'Update Addons', 'style': 'grey', 'show': 'update', 'row': 3},
     {'label': 'Shutdown', 'style': 'red', 'show': 'shutdown', 'row': 3},
     {'label': 'Vorseals', 'style': 'blue', 'show': 'vorseals', 'row': 4},
+    {'label': 'Unstick', 'style': 'grey', 'show': 'unstick', 'row': 4},
 ]
 DEFAULTS = {
     'token': '', 'channel': 'ffxi-bridge', 'characters': [],
@@ -2659,6 +2660,37 @@ def make_bot(cfg, game):
             v.add_item(discord.ui.Button(label=buttons[i]['label'], style=discord.ButtonStyle.primary, custom_id=cid(name, 'b:' + keys[i])))
             return v
 
+        async def unstick(self, it, name, i, yes):
+            """The character hangs in a menu that isn't there: AutoAttack closes it (aa nav unstick)."""
+            why = self.offline(name)
+            if why:
+                await it.response.send_message(why, ephemeral=True)
+                return
+            was = (game.statuses().get(name) or {}).get('status')
+            if was != 'event' and not yes:
+                v = discord.ui.View(timeout=None)
+                v.add_item(discord.ui.Button(label='Do it anyway', style=discord.ButtonStyle.secondary, custom_id=cid(name, 'y:' + keys[i])))
+                await it.response.send_message("**%s** isn't in a menu right now (%s), kupo. This only helps when a menu hangs, and it stops a warp that is under way." % (name, was or 'unknown'), view=v, ephemeral=True)
+                return
+            await it.response.defer(ephemeral=True, thinking=True)
+            log.info('%s (%s) -> %s: aa nav unstick', it.user, it.user.id, name)
+            t0 = time.time()
+            game.send(name, ['aa nav unstick'])
+            now_ = was
+            while time.time() < t0 + 20:
+                await asyncio.sleep(1)
+                s = game.statuses().get(name) or {}
+                now_ = s.get('status')
+                if (s.get('updated') or 0) > t0 + 2 and now_ != 'event':
+                    break
+            if now_ == 'event':
+                text = '⚠️ **%s** is still in the menu, kupo. Try it once more; if that doesn\'t help, changing the zone or logging out does.' % name
+            elif was == 'event':
+                text = '✅ **%s** is out of the menu and can move again, kupo!' % name
+            else:
+                text = '✅ Sent to **%s**, kupo.' % name
+            await it.edit_original_response(content=text)
+
         async def vorseals(self, it, name, pick=None):
             """The Vorseals page; with pick the missions, quests, titles and NMs one of them still needs."""
             s = game.statuses().get(name) or {}
@@ -2866,6 +2898,8 @@ def make_bot(cfg, game):
                         await self.new_portrait(it, name)
                     elif b.get('show') in ('inventory', 'junk'):
                         await self.bag_page(it, seen)
+                    elif b.get('show') == 'unstick':
+                        await self.unstick(it, seen, i, yes)
                     elif b.get('show') == 'vorseals':
                         await self.vorseals(it, name)
                     elif b.get('show') == 'friends':

@@ -11,6 +11,10 @@ ZI, RU, RE = "Escha - Zi'Tah", "Escha - Ru'Aun", 'Reisenjima'
 ZI_BITS = {'Wepwawet': 0, 'Lustful Lydia': 1, 'Aglaophotis': 2, 'Tangata Manu': 3, 'Vidala': 4, 'Gestalt': 5, 'Angrboda': 6, 'Cunnast': 7, 'Revetaur': 8,
            'Ferrodon': 9, 'Gulltop': 10, 'Vyala': 11, 'Blazewing': 12, 'Bucca / Puca / Alpluachra': 13, 'Pazuzu': 14, 'Wrathare': 15,
            'Ionos': (18, 19), 'Sensual Sandy': (18, 19), 'Nosoi': 20, 'Brittlis': 21, 'Kamohoalii': 22, 'Umdhlebi': 23, 'Fleetstalker': 24, 'Shockmaw': 25, 'Urmahlullu': 26}
+# Ru'Aun, from the list of 12-31 (8-10: order not seen; the Heavenly Beasts and Ark Angels: not known)
+RU_BITS = {'Bia': 0, 'Ruea': 1, 'Ma': 2, 'Khon': 3, 'Met': 4, 'Khun': 5, 'Wasserspeier': 6, 'Emputa': 7, 'Tenodera': (8, 9, 10), 'Peirithoos': (8, 9, 10), 'Asida': (8, 9, 10),
+           'Sava Savanovic': 11, 'Palila': 18, 'Hanbi': 19, 'Yilan': 20, 'Amymone': 21, 'Naphula': 22, 'Kammavaca': 23, 'Pakecet': 24, 'Duke Vepar': 25, "Vir'ava": 26}
+BOOKS = {ZI: ZI_BITS, RU: RU_BITS}
 # (text, how to look it up). q = quest, any = one of these quests, n / m = mission line done, abys = all of these quests
 DEEDS = {
     'def': [("Bastok missions, all", 'n', 'BASTOK', 23), ('Quest: Bonds of Mythril (Crystal War, Bastok)', 'q', 'CRYSTAL_WAR', 59),
@@ -111,9 +115,9 @@ def nm_done(zone, nm, books):
         return None
     if not b:
         return False   # nothing in that book yet
-    if zone != ZI:
-        return None    # the order of these books isn't known yet
-    i = ZI_BITS[nm]
+    i = BOOKS.get(zone, {}).get(nm)
+    if i is None:
+        return None    # where it stands in that book isn't known yet
     if isinstance(i, tuple):
         l = {bool(b >> x & 1) for x in i}
         return l.pop() if len(l) == 1 else None

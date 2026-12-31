@@ -142,10 +142,11 @@ carry on by itself).
   v1.23.2  Bot: the card says which vorseal comes next, and the monsters, NMs and dragons defeated.
   v1.24.0  vorseals: what is unlocked is read too; silt and beads also from the currency menu.
   v1.25.0  vorseals: the NMs in the book of each zone; the bot shows what unlocks more (vorseals.py).
+  v1.26.0  the vorseal reading can't get you stuck in a menu any more: see VR.ask.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.25.0'
+_addon.version = '1.26.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -771,7 +772,7 @@ end)
 -- v1.23.0: read them without a menu. The first answer (0x034) holds everything: the Register of Deeds
 -- the kills, Affi / Dremi / Shiftrix the silt and the tiers bought (half a byte each, in this order).
 -- Standing still and idle next to them, Bridge asks like a click does (0x01A), keeps the answer from
--- opening a menu, and says goodbye as "Nothing for now" does (0x05B). Once per visit, then every 10 min.
+-- opening a menu, and says goodbye as "Nothing for now" does (0x05B). Once per visit.
 VR.order = {'hp', 'acc', 'def', 'atk', 'macc', 'mdef', 'matk', 'dex', 'str', 'int', 'null', 'killer', 'dt', 'spoils', 'rare', 'luck', 'regen', 'refresh', 'acc2', 'beads2'}
 function VR.say(x) windower.add_to_chat(207, '[Bridge] ' .. x) end
 VR.nums = {'silt', 'beads', 'kills', 'nms', 'azi', 'naga', 'quetz', 'mireu', 'at_npc', 'at_book'}
@@ -914,80 +915,137 @@ function VR.unlocks(d)
 end
 function VR.w2(n) return string.char(n % 256, math.floor(n / 256) % 256) end
 function VR.w4(n) return VR.w2(n % 65536) .. VR.w2(math.floor(n / 65536)) end
+-- v1.26.0 (12-31 01:52: Mark clicked the book while Bridge was reading; the two talks overlapped, Dremi's was
+-- never closed and the character stayed "in a menu"): one talk at a time, each step only after the server
+-- closed the one before (0x052), never while someone is about to click, and what stays open gets closed.
+VR.busy, VR.since = -99, 0   -- busy: the last click or choice of anyone; since: when you came into the zone
 function VR.ask(m)
     VR.wait = {id = m.id, index = m.index, name = m.name, at = os.clock()}
+    VR.own = true
     windower.packets.inject_outgoing(0x01A, string.char(0x1A, 0x0E, 0, 0) .. VR.w4(m.id) .. VR.w2(m.index) .. ('\0'):rep(18))
+    VR.own = nil
 end
 function VR.choose(w, choice)   -- a choice the way the game sends it on its own; nil = "Nothing for now", the end
+    VR.own = true
     windower.packets.inject_outgoing(0x05B, string.char(0x5B, 0x0A, 0, 0) .. VR.w4(w.id) .. (choice and VR.w4(choice) or string.char(0, 0, 0, 0x40)) ..
         VR.w2(w.index) .. string.char(choice and 1 or 0, 0) .. w.zone .. w.menu)
+    VR.own = nil
     w.step, w.at = choice, os.clock()
 end
-function VR.bye(ok)
+function VR.bye(ok)   -- closed for good when the server's 0x052 comes
     local w = VR.wait
     VR.choose(w, nil)
-    VR.wait, VR.tries, VR.done[w.name] = nil, 0, os.clock()
+    w.closing, w.after = true, nil
+    VR.tries, VR.done[w.name] = 0, os.clock()
     if VR.loud then VR.say('vorseals: ' .. w.name .. (ok and ' read.' or ' answered, but not as expected.')) end
 end
+function VR.free(w)   -- the server or the game still holds that talk: close it on both sides
+    local x = '\0\0\0\0'
+    windower.packets.inject_incoming(0x052, x .. '\0\0\0\0')
+    windower.packets.inject_incoming(0x052, x .. '\1\0\0\0')
+    windower.packets.inject_incoming(0x052, x .. '\2' .. w.menu .. '\0')
+    windower.packets.inject_incoming(0x052, x .. '\1\0\0\0')
+    VR.choose(w, nil)
+end
 windower.register_event('incoming chunk', function(id, data, _, injected)
-    if injected or (id ~= 0x034 and id ~= 0x032 and id ~= 0x033 and id ~= 0x05C) then return end
+    if injected or (id ~= 0x034 and id ~= 0x032 and id ~= 0x033 and id ~= 0x05C and id ~= 0x052) then return end
     local w = VR.wait
+    if id == 0x052 then
+        if not w then return end
+        if w.closing then VR.wait, VR.open = nil, nil
+        elseif w.after then local f = w.after; w.after = nil; f() end
+        return
+    end
     if id == 0x05C then
         if w and w.step then   -- 14, then 8, as the game does
-            if w.step == 14 then VR.choose(w, 8) else VR.unlocks(data); VR.bye(true) end
+            if w.step == 14 then w.after = function() VR.choose(w, 8) end
+            else VR.unlocks(data); w.after = function() VR.bye(true) end end
+            w.at = os.clock()
             return true
         end
         if VR.eight then VR.eight = nil; VR.unlocks(data) end
         return
     end
-    if w and not w.step and vr_num(data, 5, 4) == w.id and os.clock() - w.at < 12 then   -- the answer to our own question
+    if w and not w.menu and vr_num(data, 5, 4) == w.id and os.clock() - w.at < 12 then   -- the answer to our own question
         local at = id == 0x034 and 43 or 11
         w.zone, w.menu = data:sub(at, at + 1), data:sub(at + 2, at + 3)
+        VR.open = w
         local ok = id == 0x034 and VR.learn(w.name, data)
         if ok and ELVO[w.name] then VR.choose(w, 14) else VR.bye(ok) end
         return true   -- no menu
     end
+    -- a talk of yours begins: nothing more from us; what we had open is closed once you are done
+    VR.yours, VR.busy, VR.wait = true, os.clock(), nil
     if id ~= 0x034 then return end
     local m = windower.ffxi.get_mob_by_index(vr_num(data, 41, 2))
     local z = windower.ffxi.get_info()
     if m and z and VR.zones[z.zone] and (ELVO[m.name] or m.name == 'Register of Deeds') and VR.learn(m.name, data) then VR.done[m.name] = os.clock() end
 end)
 windower.register_event('outgoing chunk', function(id, data, _, injected)
-    if injected then return end
-    -- you click something yourself: that answer is yours
-    if id == 0x01A and VR.wait and not VR.wait.step and vr_num(data, 11, 2) == 0 then VR.wait = nil end
-    if id == 0x05B then
-        local m, z = windower.ffxi.get_mob_by_index(vr_num(data, 13, 2)), windower.ffxi.get_info()
-        VR.eight = m and z and VR.zones[z.zone] and ELVO[m.name] and vr_num(data, 9, 4) == 8 or nil
+    if VR.own or (id ~= 0x01A and id ~= 0x05B) then return end
+    if injected and VR.wait and vr_num(data, 5, 4) == VR.wait.id then return end   -- ours
+    if id == 0x01A and vr_num(data, 11, 2) ~= 0 then return end
+    VR.busy = os.clock()   -- you, or another addon
+    if id == 0x01A then
+        if VR.wait and not VR.wait.menu then VR.wait = nil end   -- that answer is yours
+        return
     end
+    if data:byte(15) == 0 then VR.yours = nil end   -- your last choice, not one the game sends in between
+    if injected then return end
+    local m, z = windower.ffxi.get_mob_by_index(vr_num(data, 13, 2)), windower.ffxi.get_info()
+    VR.eight = m and z and VR.zones[z.zone] and ELVO[m.name] and vr_num(data, 9, 4) == 8 or nil
 end)
 VR.done = {}
-windower.register_event('zone change', function() VR.done, VR.wait, VR.tries, VR.next, VR.loud = {}, nil, 0, os.clock() + 10, nil end)
+windower.register_event('zone change', function()
+    VR.done, VR.wait, VR.open, VR.yours, VR.tries, VR.loud, VR.stuck = {}, nil, nil, nil, 0, nil, nil
+    VR.since, VR.busy = os.clock(), os.clock()
+end)
 function VR.tick(now)
     if now < VR.next then return end
-    VR.next = now + 1
-    local z = windower.ffxi.get_info()
-    if not (z and VR.zones[z.zone]) then return end
-    if VR.wait then
-        if VR.wait.step then if now - VR.wait.at > 5 then VR.bye(true) end return end   -- what came so far is kept
-        if now - VR.wait.at < 12 then return end
-        VR.wait, VR.tries, VR.next = nil, VR.tries + 1, now + 30
-        if VR.loud then VR.say('vorseals: no answer.') end
+    VR.next = now + 0.5
+    local z, p = windower.ffxi.get_info(), windower.ffxi.get_player()
+    if not (z and p and VR.zones[z.zone]) then return end
+    local w = VR.wait
+    if w then
+        if w.closing then
+            if now - w.at > 3 then VR.wait = nil end   -- not confirmed: VR.open stays, and is looked after below
+        elseif w.menu then
+            if now - w.at > 5 then VR.bye(true) end    -- what came so far is kept
+        elseif now - w.at > 12 then
+            VR.wait, VR.tries, VR.next = nil, VR.tries + 1, now + 30
+            if VR.loud then VR.say('vorseals: no answer.') end
+        end
+        return
+    end
+    if VR.open and not VR.yours then   -- ours may still be open: the character stands there "in a menu"
+        if p.status ~= 4 then
+            VR.stuck = nil
+            if now - VR.open.at > 15 then VR.open = nil end
+        else
+            VR.stuck = VR.stuck or now
+            if now - VR.stuck > 2 then
+                VR.free(VR.open)
+                VR.freed = (VR.freed or 0) + 1
+                VR.say('vorseals: ' .. VR.open.name .. ' was still open; closed.')
+                VR.stuck = nil
+                if VR.freed >= 3 then VR.open, VR.freed = nil, nil end
+            end
+        end
         return
     end
     if VR.tries >= 3 and not VR.loud then return end
-    local p, me = windower.ffxi.get_player(), windower.ffxi.get_mob_by_target('me')
-    if not (p and me) then return end
-    local still = VR.x == me.x and VR.y == me.y
-    VR.x, VR.y = me.x, me.y
-    if not still or p.status ~= 0 or z.menu_open or Z.step then return end
+    local me, t = windower.ffxi.get_mob_by_target('me'), windower.ffxi.get_mob_by_target('t')
+    if not me then return end
+    if VR.x ~= me.x or VR.y ~= me.y or p.status ~= 0 or z.menu_open then VR.x, VR.y, VR.still = me.x, me.y, now; return end
+    if Z.step or now - (VR.still or now) < (VR.loud and 0.5 or 4) or now - VR.busy < 5 or now - VR.since < (VR.loud and 5 or 20) then return end
+    if not VR.loud and t and (ELVO[t.name] or t.name == 'Register of Deeds') then return end   -- about to be clicked
     for _, n in ipairs({'Register of Deeds', 'Affi', 'Dremi', 'Shiftrix'}) do
-        if not VR.done[n] or now - VR.done[n] > 600 then
+        if not VR.done[n] then   -- once a visit
             local m = windower.ffxi.get_mob_by_name(n)
             if m and m.id and m.index and m.valid_target ~= false and (m.distance or 999) < 30 then VR.ask(m); return end
         end
     end
-    if VR.loud then VR.loud = nil end
+    VR.loud = nil
 end
 windower.register_event('prerender', function() VR.tick(os.clock()) end)
 local function dr_status(name)

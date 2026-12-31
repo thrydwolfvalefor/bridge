@@ -1,9 +1,9 @@
-version=1.25.0
-file=Bridge.lua 108108
-file=README.md 20782
-file=bridge_bot.py 221906
+version=1.26.0
+file=Bridge.lua 111048
+file=README.md 20869
+file=bridge_bot.py 223900
 file=start_bot.bat 630
 file=item_notes.txt 319665
 file=gear_review.py 14182
 file=farm_next.json 3543
-file=vorseals.py 10376
+file=vorseals.py 10877
