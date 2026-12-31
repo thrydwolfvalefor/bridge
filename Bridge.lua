@@ -141,10 +141,11 @@ carry on by itself).
   v1.23.1  //bridge vorseals: kills, NMs, dragons, silt, tiers bought, ready to buy with the price, what is next.
   v1.23.2  Bot: the card says which vorseal comes next, and the monsters, NMs and dragons defeated.
   v1.24.0  vorseals: what is unlocked is read too; silt and beads also from the currency menu.
+  v1.25.0  vorseals: the NMs in the book of each zone; the bot shows what unlocks more (vorseals.py).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.24.0'
+_addon.version = '1.25.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -835,6 +836,8 @@ function VR.status(n)
     local o = {tiers = t.at_npc and {} or nil}
     for _, k in ipairs(VR.nums) do o[k] = t[k] end
     for _, k in ipairs(VR.order) do if o.tiers then o.tiers[k] = t['t_' .. k] or 0 end end
+    o.nm = {}
+    for z in pairs(VR.zones) do if t['nm_' .. z] then o.nm[tostring(z)] = t['nm_' .. z] end end
     if t.u_all then o.up = {all = t.u_all, rest = t.u_rest, at = t.at_up}; for k in pairs(VR.bits) do o.up[k] = t['u_' .. k] end end
     return o
 end
@@ -846,6 +849,8 @@ function VR.learn(name, d)   -- what the first answer says; true when it was one
         local dragons = vr_num(d, 21, 4)
         new = {beads = vr_num(d, 9, 2), nms = vr_num(d, 11, 2), kills = vr_num(d, 17, 4), azi = dragons % 1024,
                naga = math.floor(dragons / 1024) % 1024, quetz = math.floor(dragons / 1048576) % 1024, mireu = vr_num(d, 29, 4), at_book = os.time()}
+        local z = windower.ffxi.get_info()
+        if z and z.zone then new['nm_' .. z.zone] = vr_num(d, 13, 4) end   -- the NMs of this zone, one bit each
         if new.kills < new.nms or new.kills > 9999999 then vr_note('not understood'); return end
     elseif ELVO[name] then
         new = {silt = vr_num(d, 13, 4), at_npc = os.time()}

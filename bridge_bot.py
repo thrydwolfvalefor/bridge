@@ -30,6 +30,7 @@ import zipfile
 from collections import Counter
 
 import gear_review
+import vorseals
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, 'data')
@@ -2658,6 +2659,39 @@ def make_bot(cfg, game):
             v.add_item(discord.ui.Button(label=buttons[i]['label'], style=discord.ButtonStyle.primary, custom_id=cid(name, 'b:' + keys[i])))
             return v
 
+        async def vorseals(self, it, name, pick=None):
+            """The Vorseals page; with pick the missions, quests, titles and NMs one of them still needs."""
+            s = game.statuses().get(name) or {}
+            v = s.get('vorseals')
+            view, title = discord.ui.View(timeout=None), '%s: vorseals' % name
+            text = vorseal_text(v, s.get('dragons'))
+            if v and v.get('tiers'):
+                log_ = await asyncio.to_thread(vorseals.quest_log, os.path.normpath(os.path.join(game.data, '..', '..')), name)
+                up = vorseal_up(v)[0]
+                left = {k: vorseals.still_open(k, up.get(k), log_, v.get('nm') or {}) for k in VORSEALS if k in vorseals.NMS and up.get(k, 0) < VR_MAX[k]}
+                if left:
+                    sel = discord.ui.Select(custom_id=cid(name, 'v:pick'), placeholder='What unlocks more of…', row=0)
+                    for k, r in left.items():
+                        l = r['open'] + r['maybe']
+                        deeds, nms = sum(x[0] == 'deed' for x in l), sum(x[0] != 'deed' for x in l)
+                        what = [n for n in (('%d missions/quests/titles' % deeds if deeds > 1 else '1 mission/quest/title') if deeds else '', '%d NM%s' % (nms, '' if nms == 1 else 's') if nms else '') if n]
+                        sel.add_option(label='%s: %d more' % (VORSEALS[k][0], VR_MAX[k] - up.get(k, 0)), value=k, description=' · '.join(what)[:100] or None, default=k == pick)
+                    view.add_item(sel)
+                if pick in left:
+                    title = '%s: %s, %d of %d unlocked' % (name, VORSEALS[pick][0], up.get(pick, 0), VR_MAX[pick])
+                    text = vorseals.text(left[pick])
+                    if not log_:
+                        text = 'No quest log of %s yet: FindAll writes it in the game (`//find quest`).\n\n' % name + text
+                    if '289' not in (v.get('nm') or {}) and any(x[0] == vorseals.RU for x in left[pick]['maybe']):
+                        text += "\n\n-# The book in Escha - Ru'Aun hasn't been read yet. Stand next to it once: it can settle some of these."
+                    text += '\n\n-# From BG Wiki, your quest log and the Register of Deeds. Each one is good for one tier.'
+                    view.add_item(discord.ui.Button(label='◀ All vorseals', style=discord.ButtonStyle.secondary, custom_id=cid(name, 'v:all'), row=1))
+            e = discord.Embed(title=title, colour=0x5865F2, description=cut(text, 4000))
+            if pick is None:
+                await it.response.send_message(embed=e, view=view, ephemeral=True)
+            else:
+                await it.response.edit_message(embed=e, view=view)
+
         async def vorseal_watch(self, st, now):
             """A vorseal tier is unlocked and not bought: said once for each tier."""
             told = self.state.setdefault('vorseals', {})
@@ -2788,6 +2822,8 @@ def make_bot(cfg, game):
                     await self.gear(it, name, act[2:])
                 elif re.fullmatch(r'p[1-4]', act):
                     await self.frame_portrait(it, name, pick=int(act[1]) - 1)
+                elif act.startswith('v:'):
+                    await self.vorseals(it, name, (it.data.get('values') or [''])[0] if act == 'v:pick' else '')
                 elif act.startswith('k:'):
                     await self.frame_portrait(it, name, do=act[2:])
                 elif act.startswith('j:'):
@@ -2831,8 +2867,7 @@ def make_bot(cfg, game):
                     elif b.get('show') in ('inventory', 'junk'):
                         await self.bag_page(it, seen)
                     elif b.get('show') == 'vorseals':
-                        s = game.statuses().get(name) or {}
-                        await it.response.send_message(embed=discord.Embed(title='%s: vorseals' % name, colour=0x5865F2, description=cut(vorseal_text(s.get('vorseals'), s.get('dragons')), 4000)), ephemeral=True)
+                        await self.vorseals(it, name)
                     elif b.get('show') == 'friends':
                         await self.friends(it)
                     elif b.get('show') == 'mute':
