@@ -1105,39 +1105,44 @@ def vorseal_line(v, dragons=()):
 
 # v1.29.0 (Mark, 12-31 03:21: "how could I shared the current DI location, or at least the last DI and
 # when it was killed?"; 03:28: "what about having the BOT post the kill time of the dragon in
-# aa-learnings?"): one message a dragon in #aa-learnings, brought up to date from the first word to
-# the kill by whichever PC hears it; every PC's bot reads the newest one there for its own card.
+# aa-learnings?"): posted in #aa-learnings by whichever PC hears it first; every PC's bot reads the
+# newest one there for its own card. v1.32.0 (10:27: "post there anytime it sees notices in the Unity
+# chat"): a post for each notice; before, one message a dragon was edited, so only kills were left.
 DRAGONS = {'Azi Dahaka': "Escha Zi'Tah", 'Naga Raja': "Escha Ru'Aun", 'Quetzalcoatl': 'Reisenjima'}   # in their order
 DI_SAYS = {'warn': 'could appear soon', 'adds': 'its monsters are up', 'boss': 'is up', 'dead': 'killed'}
 DI_RANK = list(DI_SAYS)
 
 
+def di_where(d):
+    return DRAGONS[d['boss']] + (' (%s)' % d['spot'] if d.get('spot') else '')
+
+
 def di_post(d):
-    return '🐲 **%s** %s <t:%d:t> · %s · %s' % (d['boss'], DI_SAYS[d['stage']], d['at'], DRAGONS[d['boss']], d['world'])
+    return '🐲 **%s** %s <t:%d:t> · %s · %s' % (d['boss'], DI_SAYS[d['stage']], d['at'], di_where(d), d['world'])
 
 
 def di_read(text):
-    m = re.fullmatch(r'🐲 \*\*(.+?)\*\* (.+?) <t:(\d+):t> · .+? · (\w+)', text or '')
+    m = re.fullmatch(r'🐲 \*\*(.+?)\*\* (.+?) <t:(\d+):t> · .+?(?: \(([A-Z]-\d+)\))? · (\w+)', text or '')
     stage = m and next((k for k, v in DI_SAYS.items() if v == m.group(2)), None)
     if not stage or m.group(1) not in DRAGONS:
         return None
-    return {'boss': m.group(1), 'stage': stage, 'at': int(m.group(3)), 'world': m.group(4)}
+    return {'boss': m.group(1), 'stage': stage, 'at': int(m.group(3)), 'spot': m.group(4), 'world': m.group(5)}
 
 
 def di_new(d, old):
-    """Is d news after old? 'post' a new message, 'edit' the one there, or None."""
+    """Is d news after old?"""
     if not old or d['boss'] != old['boss']:
-        return 'post' if not old or d['at'] > old['at'] else None
+        return not old or d['at'] > old['at']
     if abs(d['at'] - old['at']) < 1800 and old['stage'] != 'dead':   # the same dragon, further on
-        return 'edit' if DI_RANK.index(d['stage']) > DI_RANK.index(old['stage']) else None
-    return 'post' if d['at'] - old['at'] > 300 else None
+        return DI_RANK.index(d['stage']) > DI_RANK.index(old['stage'])
+    return d['at'] - old['at'] > 300
 
 
 def di_line(d, now):
     if not d or now - d['at'] > (10800 if d['stage'] == 'dead' else 1800):
         return ''
     if d['stage'] != 'dead':
-        return '🐲 DI: **%s** %s in %s (<t:%d:R>)' % (d['boss'], DI_SAYS[d['stage']], DRAGONS[d['boss']], d['at'])
+        return '🐲 DI: **%s** %s in %s (<t:%d:R>)' % (d['boss'], DI_SAYS[d['stage']], di_where(d), d['at'])
     t = '🐲 DI: %s killed <t:%d:R>' % (d['boss'], d['at'])
     if now - d['at'] < 1400:   # they take turns, 10 to 23 minutes apart
         l = list(DRAGONS)
@@ -2653,7 +2658,7 @@ def make_bot(cfg, game):
             for s in game.statuses().values():
                 d, w = s.get('di'), s.get('world')
                 if d and w and d.get('boss') in DRAGONS and d.get('stage') in DI_SAYS and -60 < now - d['at'] < 1800:
-                    d = {'boss': d['boss'], 'stage': d['stage'], 'at': int(d['at']), 'world': re.sub(r'\W', '', str(w))}
+                    d = {'boss': d['boss'], 'stage': d['stage'], 'at': int(d['at']), 'spot': d.get('spot'), 'world': re.sub(r'\W', '', str(w))}
                     if di_new(d, known.get(d['world'])):
                         news.append(d)
             if now < self.di_t and not (news and not self.di_off):
@@ -2662,23 +2667,19 @@ def make_bot(cfg, game):
             ch = self.learn_chan() if cfg['share_di'] else None
             if ch and news:   # two PCs hear the same line at once: not both in the same moment
                 await asyncio.sleep(zlib.crc32(PC.encode()) % 40 / 10)
-            posts, before = {}, dict(known)
+            seen, before = set(), dict(known)
             if ch:
                 async for m in ch.history(limit=30):   # newest first
                     d = di_read(m.content) if m.author.id == self.user.id else None
-                    if d and d['world'] not in posts:
-                        posts[d['world']] = m
+                    if d and d['world'] not in seen:
+                        seen.add(d['world'])
                         if di_new(d, known.get(d['world'])):
                             known[d['world']] = d
             for d in sorted(news, key=lambda d: d['at']):
-                how = di_new(d, known.get(d['world']))
-                if not how:
-                    continue
-                m = posts.get(d['world'])
-                if ch and how == 'edit' and m and di_new(d, di_read(m.content)) == 'edit':
-                    await m.edit(content=di_post(d))
-                elif ch:
-                    posts[d['world']] = await ch.send(di_post(d), silent=True)
+                if not di_new(d, known.get(d['world'])):
+                    continue   # another PC was first
+                if ch:
+                    await ch.send(di_post(d), silent=True)
                 known[d['world']] = d   # only now: a post that failed is tried again
             self.di_off = False
             if known != before:

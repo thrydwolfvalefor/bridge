@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.31.0**
+Current version: **1.32.0**
 
 ## Install
 
@@ -188,7 +188,7 @@ Each PC's AutoAttack learns mob spots, IDs and respawn times, NM timers, navigat
 3. On the release PC (the one with the `mob data sync` folder), the bot checks the channel every 15 minutes and unpacks each new post into that folder. Only the known learning file names are taken, none bigger than 2 MB, and nothing in them is run.
 4. The next AutoAttack release merges the folder into the shipped data, and everyone gets it with `aa update`.
 
-**Domain Invasion news** goes to the same channel: when a PC hears about a dragon (Unity chat, or the kill itself), the bot posts it there, one message a dragon, brought up to date until the kill with its time. Every PC's card shows the newest one of its own world. `"share_di": false` turns it off.
+**Domain Invasion news** goes to the same channel: when a PC hears about a dragon (Unity chat, or the kill itself), the bot posts it there: could appear soon, its monsters are up, is up, killed, each with the time and the spot on the map. Every PC's card shows the newest one of its own world. `"share_di": false` turns it off.
 
 Settings in `data/bot_config.json`: `learn_channel` (default `aa-learnings`) and `learn_sync_dir` (default: the usual OneDrive folder).
 

@@ -155,10 +155,11 @@ carry on by itself).
   v1.30.0  Bot: Farm Tomb (aa farm tomb) is the first button; Home, Vorseals and Friends are with the
            other blue ones. The card knows the Tomb farm, and it starts again after an update.
   v1.31.0  Bot: Home, Stock Up and Invite for each friend on the Friends page; no Party & buffs button.
+  v1.32.0  Domain Invasion: every Unity chat notice is its own post in #aa-learnings, with the spot on the map.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.31.0'
+_addon.version = '1.32.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -954,12 +955,12 @@ end)
 -- aa-learnings?"): the last word on the Domain Invasion: Apururu's lines in Unity chat, or the
 -- kill seen in its zone. The bot shares it (S.di in the status file).
 VR.DI = {[288] = 'Azi Dahaka', [289] = 'Naga Raja', [291] = 'Quetzalcoatl'}
-function VR.di_word(boss, stage)
+function VR.di_word(boss, stage, spot)
     for _, b in pairs(VR.DI) do
         if b == boss then
             local d = VR.di
             if d and d.boss == boss and d.stage == 'dead' and os.time() - d.at < 300 then return end   -- the same kill
-            VR.di = {boss = boss, stage = stage, at = os.time()}
+            VR.di = {boss = boss, stage = stage, at = os.time(), spot = spot and spot:match('^%u%-%d+$')}   -- Reisenjima's is ?-?
             return
         end
     end
@@ -967,12 +968,12 @@ end
 function VR.di_heard(text)
     local t = text:gsub('[%c\127-\255]', ' '):gsub('%s+', ' ')
     if t:match('^%W*Apururu%W') then
-        local b = t:match('says that (.-) could appear around')
-        if b then return VR.di_word(b, 'warn') end
+        local b, at = t:match('says that (.-) could appear around (%S*)')
+        if b then return VR.di_word(b, 'warn', at) end
         b = t:match('appeared in advance of (.-)!')
-        if b then return VR.di_word(b, 'adds') end
+        if b then return VR.di_word(b, 'adds', t:match(' to (%S+) in ')) end
         b = t:match('Have you heard of (.-)%?')
-        if b then return VR.di_word(b, 'boss') end
+        if b then return VR.di_word(b, 'boss', t:match('%((%S+)%)')) end
         b = t:match('naughty%-waughty (.-) in .- is no more')
         if b then return VR.di_word(b, 'dead') end
         return
