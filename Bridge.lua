@@ -119,10 +119,12 @@ fighting below 50% HP. A farm that was just stopped no longer counts as running 
 v1.18.0 (Mark, 12-30 20:16: "get a timer on the ruspix plate"): Ruspix's plate next to the Sortie plate, on
 the card and as an alert. Bridge reads the game's own lines at Sortie and at Ruspix (data/plates/).
 v1.18.1 (Mark, 12-30): the Sortie plate and Ruspix's plate in one row on the card; the bot only.
+v1.18.2 (Mark, 12-30): the farm bar stays at 100% from the last pop until the NM is dead and its drops
+are counted; the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.18.1'
+_addon.version = '1.18.2'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

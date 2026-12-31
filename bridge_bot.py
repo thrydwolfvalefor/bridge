@@ -558,7 +558,47 @@ def farm_info(s, now):
     q = find(r'; all \d+: about (\w+)')
     if q:
         f['all'] = q.group(1)
+    h = HOLD.get(s.get('name'))
+    if h and h['item'] == f.get('item'):
+        if h['on'] and f['running']:
+            f.update(hold=h['on'], done=f['total'], got=f.get('need', 0))
+        f['last_drop'] = h['drop']
     return f
+
+
+# v1.18.2: the last step of a loop. Popping the NM uses up the key items, so AutoAttack counts the
+# next loop from then on; here the loop stays at 100% until the NM's step is over and what it
+# dropped is in the bag. name -> {item, on: None / 'fight' / 'count', have, drop, ...}
+HOLD = {}
+
+
+def watch_pops(statuses, now, names):
+    """names: item id -> its names, for what is still in the treasure pool."""
+    for n, s in statuses.items():
+        if age(s, now) > FRESH:
+            continue
+        f = farm_info(s, now)
+        if not (f and f['running'] and f['age'] < 90 and f.get('item') and f.get('need')):
+            if n in HOLD:
+                HOLD[n]['on'] = None
+            continue
+        h = HOLD.get(n)
+        if not h or h['item'] != f['item']:
+            h = HOLD[n] = {'item': f['item'], 'on': None, 'have': f.get('have', 0), 'drop': None, 'done_at': None}
+        raw = farm_info(dict(s, name=None), now)   # AA's own numbers
+        popped = raw.get('now') == 'pop ' + raw['nm'] and raw['got'] < raw['need']   # AA only goes there with all of them
+        if popped and h['on'] != 'fight':
+            h.update(on='fight', have=raw.get('have', 0), done_at=None)
+        elif h['on'] and not popped and raw.get('now'):
+            if h['on'] == 'fight':
+                h.update(on='count', since=now, done_at=None)
+            pool = [int(x.split(':')[0]) for x in str(s.get('pool') or '').split(',') if re.fullmatch(r'\d+:\d+', x)]
+            if any(plain(x) == plain(f['item']) for i in pool for x in names.get(i, ())) and now - h['since'] < 330:
+                h['done_at'] = None   # lots are still out (5 min at most)
+            else:
+                h['done_at'] = h['done_at'] or now
+                if raw['at'] >= h['done_at']:   # AA has counted since
+                    h.update(on=None, drop=max(0, raw.get('have', 0) - h['have']))
 
 
 def minutes(x):
@@ -580,6 +620,10 @@ def farm_text(f, full=False):
     n = (pct + 5) // 10
     out = ['🟩' * n + '⬛' * (10 - n) + ' **%d%%**' % pct]
     live = f['running'] and f['age'] < 90
+    if live and f.get('hold'):
+        out.append('⚔️ %s is popped' % f['nm'] if f['hold'] == 'fight' else '🎁 Counting the %s' % many(f['item']))
+        out.append('🔑 %s pop **%d/%d**' % (f['nm'], f['got'], f['need']))
+        return '\n'.join(out)
     if live:
         out[0] += ' · step %d of %d' % (min(f['done'] + 1, total), total)
         if f.get('now'):
@@ -602,6 +646,8 @@ def farm_text(f, full=False):
                                                         'farm done around' if last else 'next loop starts around', f['at'] + f['eta'] * 60))
         if f.get('all') and not last:
             out.append('🏁 All %d in about %s' % (f['want'], f['all']))
+        if f.get('last_drop') is not None:
+            out.append('🎁 Last %s: **%s** %s' % (f['nm'], f['last_drop'] or 'no', f['item'] if f['last_drop'] == 1 else many(f['item'])))
     return '\n'.join(out)
 
 
@@ -2303,6 +2349,7 @@ def make_bot(cfg, game):
                 if keep and time.time() - at > keep:
                     del self.answers[uid]
                     await self.erase(it)
+            watch_pops(st, now, await asyncio.to_thread(game.item_names) or {})
             await self.keep_books(st, now)
             await self.messages(st)
             self.maybe_portrait(st, now)
