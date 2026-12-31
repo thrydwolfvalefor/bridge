@@ -29,6 +29,8 @@ import urllib.request
 import zipfile
 from collections import Counter
 
+import gear_review
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, 'data')
 CONFIG = os.path.join(DATA, 'bot_config.json')
@@ -88,7 +90,7 @@ DEFAULTS = {
     'allowed_users': [],    # Discord user IDs that may press buttons, besides the bot's owner
     'owner_allowed': True,  # the bot's owner may press buttons / gets the alerts
     'alerts': True, 'alerts_off': [],   # kinds you don't want: start, item, idle, gone, back, dead, full, stop,
-                                          # visitant, tell, drop, stuck, ep, low, reraise, party, plate
+                                          # visitant, tell, drop, stuck, ep, low, reraise, party, plate, gear
     'alerts_silent': ['start', 'item', 'back', 'low', 'plate'],   # these come without a sound
     'low': {'prism_powder': 12, 'silent_oil': 12, 'red_curry': 4},   # "low" alert: this many or fewer left
     'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
@@ -446,6 +448,10 @@ class Game:
             if entered or shiny:
                 res[n] = shiny, entered, entered + 72000 if entered else 0, ruspix
         return res
+
+    def own_gear(self, name):
+        """Is there anything to compare its gear with?"""
+        return os.path.isfile(os.path.join(self.data, 'bags_%s.json' % name))
 
     def out_since(self, name, pos):
         try:
@@ -2028,6 +2034,7 @@ def make_bot(cfg, game):
         return s if len(s) <= n else s[:n - 1] + '…'
 
     marks = {'mute': 0, 'plates': {}}   # what the card also shows
+    gears = gear_review.Review(game.data)
 
     def card(name, s, now, pic=False):
         """The embeds of a card. A picture in the corner narrows every line of its embed, so with a
@@ -2193,6 +2200,7 @@ def make_bot(cfg, game):
             self.chan, self.said, self.next_cards, self.next_plates = None, None, 0, 0
             marks['mute'] = self.state.get('mute_until') or 0
             self.card_chans, self.friends_all = set(), 0
+            self.gear_bad = {}
             self.after = None   # the farm that starts again after an update
             self.ledger, self.next_save = Ledger(self.state), 0
             self.restart = self.updating = False
@@ -2410,6 +2418,7 @@ def make_bot(cfg, game):
             if now >= self.next_plates:
                 self.next_plates = now + 60
                 await self.sortie(now)
+                await self.gear_watch(st, now)
             if now < self.next_cards:
                 return
             self.next_cards = now + max(10, int(cfg['card_seconds']))
@@ -3081,12 +3090,68 @@ def make_bot(cfg, game):
             await it.edit_original_response(content='**%s**, <t:%d:T>' % (name, time.time()), attachments=[discord.File(png(pics[0], 'JPEG'), 'screen.jpg')])
 
         async def gear(self, it, name, which=None):
+            """The Gear page: what you wear, and the review of a job's set pieces (gear_review.py).
+            which: now / tp / ws / idle, or <view>:<job>:<page>."""
             s = game.statuses().get(name) or {}
+            here = (re.match(r'[A-Z]{3}', str(s.get('job') or '')) or [''])[0]
+            view, job, page = (str(which or 'now').split(':') + ['', '', ''])[:3]
+            if view == 'pick':   # the menu: another job, the same page
+                view, job, page = job, (it.data.get('values') or [''])[0], ''
             sets = s.get('gear') or {}
-            g = sets.get(which or 'now')
-            if not g:
-                await it.response.send_message('No gear seen for %s yet, kupo.' % name if not which else 'Not seen yet since Bridge loaded.', ephemeral=True)
-                return
+            if view in GEAR_SETS and job and job != here:
+                view = 'over'    # only the job you are on can be seen worn
+            if view in ('fix', 'stow'):
+                return await self.gear_fix(it, name, view, job)
+            v = discord.ui.View(timeout=None)
+            files, r, why = [], None, None
+            worn = {i for g in sets.values() if isinstance(g, dict) for i in g.values()}
+            if not game.own_gear(name):
+                why = 'The bags of %s have not been read yet, kupo. That takes about a minute after login, with Bridge v1.21 or newer in the game.' % name
+            else:
+                r, why = await asyncio.to_thread(gears.look, name, worn)
+            jobs = sorted(set(r['jobs'] if r else ()) | ({here} if here else set()))
+            job = job if job in jobs else here if here in jobs else (jobs or [''])[0]
+            if view in GEAR_SETS:
+                g = sets.get(view)
+                if not g and view == 'now':
+                    await it.response.send_message('No gear seen for %s yet, kupo.' % name, ephemeral=True)
+                    return
+                e = await self.gear_worn(name, view, g or {}, (s.get('gear_at') or {}).get(view))
+                if PIL_OK and g:
+                    im = await asyncio.to_thread(gear_grid, s.get('ffxi_path'), g)
+                    files = [discord.File(png(im), 'gear.png')]
+                    e.set_image(url='attachment://gear.png')
+            else:
+                e, pages, page = self.gear_view(name, view, job, page, r, why)
+            if len(jobs) > 1:
+                v.add_item(sel := discord.ui.Select(custom_id=cid(name, 'g:pick:' + ('over' if view in GEAR_SETS else view)), row=0))
+                for x in jobs[:25]:
+                    sel.add_option(label=JOBS.get(x, x) + (' (now)' if x == here else ''), value=x, default=x == job,
+                                   description=None if r and x in r['jobs'] else 'no GearSwap file')
+
+            def button(label, act, row, on=False, off=False, style='secondary'):
+                v.add_item(discord.ui.Button(label=label, custom_id=cid(name, 'g:' + act), row=row, disabled=off, style=discord.ButtonStyle.primary if on else getattr(discord.ButtonStyle, style)))
+            for k, label in GEAR_SETS.items():
+                button(label, k, 1, k == view, not sets.get(k))
+            if r:
+                x = r['jobs'].get(job) or {}
+                for k, label in (('over', 'Review'), ('move', 'To move (%d)' % len(x.get('move', ()))), ('missing', 'Missing (%d)' % len(x.get('missing', ()))),
+                                 ('unused', 'Not needed (%d)' % len(r['unused'])), ('upgrade', 'Upgrades')):
+                    button(label, '%s:%s' % (k, job), 2, k == view, not r['jobs'])
+                button('Wardrobe space', 'space:' + job, 3, view == 'space')
+                if view in ('over', 'move') and any(not y['house'] for y in x.get('move', ())):
+                    button('Fix it', 'fix:' + job, 3, style='success')
+                if view in ('move', 'space') and x.get('stow'):
+                    button('Clear inventory (%d)' % len(x['stow']), 'stow:' + job, 3, style='success')
+                if view not in GEAR_SETS and pages > 1:
+                    button('◀ Back', '%s:%s:%d' % (view, job, page - 1), 4, off=page < 1)
+                    button('Next ▶', '%s:%s:%d' % (view, job, page + 1), 4, off=page >= pages - 1)
+            if which:
+                await it.response.edit_message(content=None, embed=e, view=v, attachments=files)
+            else:
+                await it.response.send_message(embed=e, view=v, files=files, ephemeral=True)
+
+        async def gear_worn(self, name, view, g, at):
             names = await asyncio.to_thread(game.item_names)
             augs = await asyncio.to_thread(game.augments, name)
             rows = []
@@ -3095,20 +3160,143 @@ def make_bot(cfg, game):
                 a = augs.get(i)
                 rows.append('**%s** %s%s' % (slot.replace('_', ' ').capitalize(), names.get(i, ('#%d' % i,))[0] if i else '-',
                                              '\n-# ' + ', '.join(a) if a else '\n-# (you have several with different augments)' if i in augs and a is None else ''))
-            e = discord.Embed(title='%s - %s' % (name, GEAR_SETS[which or 'now']), colour=0x5865F2, description=cut('\n'.join(rows), 4000))
-            v = discord.ui.View(timeout=None)
-            for k, label in GEAR_SETS.items():
-                v.add_item(discord.ui.Button(label=label, custom_id=cid(name, 'g:' + k), disabled=not sets.get(k),
-                                             style=discord.ButtonStyle.primary if k == (which or 'now') else discord.ButtonStyle.secondary))
-            files = []
-            if PIL_OK:
-                im = await asyncio.to_thread(gear_grid, s.get('ffxi_path'), g)
-                files = [discord.File(png(im), 'gear.png')]
-                e.set_image(url='attachment://gear.png')
-            if which:
-                await it.response.edit_message(embed=e, view=v, attachments=files)
+            how = {'now': 'What you have on right now.', 'tp': 'What you had on while swinging', 'ws': 'What you had on for your last weapon skill',
+                   'idle': 'What you had on standing around'}[view] + ('' if view == 'now' else ', seen <t:%d:R>.' % at if at else ' since Bridge was loaded.')
+            return discord.Embed(title='%s - %s' % (name, GEAR_SETS[view]), colour=0x5865F2, description=cut(how + '\n\n' + '\n'.join(rows), 4000))
+
+        def gear_view(self, name, view, job, page, r, why):
+            """(embed, pages, page) of one page of the review."""
+            title = {'over': 'gear review', 'move': 'gear to move', 'missing': 'missing gear', 'unused': 'gear no set uses', 'upgrade': 'upgrades', 'space': 'wardrobe space'}.get(view, 'gear')
+            full = {'unused': True, 'space': True}.get(view)
+            e = discord.Embed(title='%s: %s' % (name if full else '%s %s' % (name, JOBS.get(job, job)), title), colour=0x5865F2)
+            if not r or not r['jobs'] and view != 'space':
+                e.description = why or 'There is no GearSwap file `%s_%s.lua` to compare with, kupo.' % (name, job or 'JOB')
+                return e, 1, 0
+            x = r['jobs'].get(job)
+            if x is None and not full:
+                e.description = 'There is no GearSwap file `%s_%s.lua` to compare with, kupo.' % (name, job)
+                return e, 1, 0
+            head, rows = '', []
+
+            def where(y):
+                l = [w.replace('sets.', '', 1) for w in y['sets']]
+                return ' · ' + ', '.join(l[:2]) + (' +%d more' % (len(l) - 2) if len(l) > 2 else '') if l else ''
+            if view == 'over':
+                near = [y for y in x['move'] if not y['house']]
+                rows = ['📦 **%d** set piece%s where they can\'t be put on%s' % (len(x['move']), '' if len(x['move']) == 1 else 's', ' (%d in reach now)' % len(near) if x['move'] else ''),
+                        '🎒 **%d** in your inventory that could go into a wardrobe' % len(x['stow']),
+                        '❓ **%d** named in a set, but you don\'t have them' % len(x['missing']),
+                        '⬆️ **%d** exist with a higher +' % len(x['upgrade']),
+                        '🗑️ **%d** no set uses, for any of your jobs' % len(r['unused'])]
+                head = '' if x['move'] or x['missing'] else '✅ Every piece your sets name is there and can be put on, kupo!'
+            elif view == 'move':
+                rows = ['📦 **%s** in %s%s%s' % (y['name'], 'Storage ' + y['bag'].capitalize() if y.get('slip') else gear_review.LABEL.get(y['bag'], y['bag']),
+                                                 ' (Porter Moogle)' if y.get('slip') else ' (Mog House)' if y['house'] else '', where(y)) for y in x['move']]
+                head = 'Your sets name these, but GearSwap can only put on what is in your inventory or a wardrobe.' if rows else '✅ Nothing in the wrong bag, kupo!'
+                if x['stow']:
+                    rows += ['', '**In your inventory** (works, but takes up space):'] + ['🎒 %s%s' % (y['name'], where(y)) for y in x['stow']]
+            elif view == 'missing':
+                rows = ['❓ **%s**%s%s' % (y['name'], where(y), '\n-# you have %s: change the name in the GearSwap file' % y['instead'] if y.get('instead') else '') for y in x['missing']]
+                head = 'Named in a set, but in none of your bags. GearSwap skips these.' if rows else '✅ You have everything your sets name, kupo!'
+            elif view == 'upgrade':
+                l = sorted(x['upgrade'], key=lambda y: (not y['used'], -y['top'], y['name']))
+                rows = [('⬆️ **%s** can go to +%d%s' if y['now'] or y['top'] > 1 else '🛒 **%s**: a +%d of it exists, as an item of its own%s') % (y['name'], y['top'], '' if y['used'] else ' · not in a set') for y in l]
+                head = 'The same piece exists with a higher +. The ones your sets use come first. What the step costs and where isn\'t in here.' if rows else 'Nothing with a higher + than you have, kupo.'
+            elif view == 'unused':
+                def bag(y):
+                    return ', '.join(gear_review.LABEL.get(b, b) for b in y['bags'])
+
+                def hint(y):
+                    return ('augmented, look twice' if y['aug'] else 'can still be upgraded to +%d' % y['top'] if y['top'] else 'fits Storage Slip %02d' % y['slip'] if y['slip'] else
+                            'Rare/Ex, may be hard to get back' if y['rare'] else 'sell or store')
+                rows = ['▫️ **%s** · %s · %s' % (y['name'], bag(y), hint(y)) for y in r['unused']]
+                if r['maybe']:
+                    rows += ['', '**For jobs without a GearSwap file** (can\'t be judged, keep):'] + ['▫️ %s · %s · %s' % (y['name'], bag(y), '/'.join(y['for'][:4]) + ('…' if len(y['for']) > 4 else '')) for y in r['maybe']]
+                head = 'None of your GearSwap files (%s) or addons name these, and no other job you have leveled wears them.%s' % (', '.join(r['jobs']), '\n-# Not listed: %d level 1 pieces (costumes, crafting, gathering).' % r['tools'] if r['tools'] else '')
+            elif view == 'space':
+                free = 0
+                loose = Counter(b for y in r['unused'] for b in y['bags'])
+                for b, label in gear_review.LABEL.items():
+                    t = r['bags'].get(b)
+                    if t and not t.get('off'):
+                        left = t['max'] - t['count']
+                        free += left if b.startswith('wardrobe') else 0
+                        n = round(t['count'] * 10 / t['max'])
+                        rows.append('`%-10s` %s %d/%d%s' % (label, '🟩' * n + '⬛' * (10 - n), t['count'], t['max'], ' · %d not needed' % loose[b] if loose[b] and b in gear_review.CAN else ''))
+                out = sum(n for b, n in loose.items() if b.startswith('wardrobe'))
+                head = '**%d** free in your wardrobes%s.' % (free, ', and %d piece%s in them that no set uses' % (out, '' if out == 1 else 's') if out else '')
+            page = int(page) if str(page).isdigit() else 0
+            pages = max(1, -(-len(rows) // 25))
+            page = min(page, pages - 1)
+            e.description = cut(head + '\n\n' + '\n'.join(rows[page * 25:page * 25 + 25]), 4000).strip()
+            e.set_footer(text='%sYour bags as of %s.' % ('Page %d of %d. ' % (page + 1, pages) if pages > 1 else '', time.strftime('%I:%M %p', time.localtime(r['at'])).lstrip('0')))
+            return e, pages, page
+
+        async def gear_fix(self, it, name, view, job):
+            """Set pieces into a wardrobe with room: the game does it (bridge gear move)."""
+            why = self.offline(name)
+            r = None
+            if not why:
+                r, why = await asyncio.to_thread(gears.look, name)
+            l = []
+            if r:
+                for k, x in r['jobs'].items():
+                    if job in ('*', k):
+                        l += [y for y in x['stow' if view == 'stow' else 'move'] if not y.get('house')]
+            l = list({y['id']: y for y in l}.values())[:30]
+            if not l:
+                await it.response.send_message(why or 'Nothing to move any more, kupo.', ephemeral=True)
+                return
+            await it.response.defer(ephemeral=True, thinking=True)
+            log.info('%s (%s) -> %s: gear move %s', it.user, it.user.id, name, ', '.join(y['name'] for y in l))
+            cmd, pos, t0, done = ['bridge gear move ' + ','.join(str(y['id']) for y in l)], game.out_size(name), time.time(), None
+            game.send(name, cmd)
+            while done is None and time.time() < t0 + 90 + 12 * len(l):
+                await asyncio.sleep(1)
+                lines = game.out_since(name, pos)
+                if not lines and time.time() > t0 + 20:
+                    game.withdraw(name, cmd)
+                    break
+                done = next((m.group(1) for x in lines for m in [re.search(r'gear done: (.*)', x)] if m), None)
+                if any('REFUSED: bridge gear' in x for x in lines):
+                    break
+            if not done or '=' not in done:
+                text = 'Bridge is busy with another move, kupo.' if done else 'Bridge did not do it. It needs v1.21 or newer in the game: press **Update Addons**, kupo.'
             else:
-                await it.response.send_message(embed=e, view=v, files=files, ephemeral=True)
+                res = dict(x.split('=', 1) for x in done.split('|') if '=' in x)
+                rows = ['%s **%s** %s' % ('✅' if res.get(str(y['id']), '').startswith(('moved', 'is in')) else '⚠️', y['name'], res.get(str(y['id']), 'was not tried')) for y in l]
+                text = '\n'.join(rows)
+            await it.edit_original_response(content=text[:1900])
+
+        async def gear_watch(self, st, now):
+            """The alert: a set piece that could be put on before lies in a bag where it can't."""
+            told = self.state.setdefault('gear_ok', {})
+            for n in own:
+                if not st.get(n) or age(st[n], now) > FRESH or not game.own_gear(n):
+                    continue
+                r = await asyncio.to_thread(gears.in_reach, n)
+                if not r:
+                    continue
+                ok, bad = r
+                before, seen = set(told.get(n) or ()), self.gear_bad.setdefault(n, {})
+                for k in [k for k in seen if k not in bad]:
+                    del seen[k]
+                l = []
+                for k, (i, bag) in bad.items():
+                    if k in before and now - seen.setdefault(k, now) >= 120:   # not one that is just being moved
+                        l.append((k, i, bag))
+                new = (before | ok) - {k for k, _, _ in l}
+                if new != before:
+                    told[n] = sorted(new)
+                    save_json(STATE, self.state)
+                if l and cfg['alerts'] and 'gear' not in cfg['alerts_off']:
+                    v = None
+                    if any(bag not in gear_review.HOUSE for _, _, bag in l):
+                        v = discord.ui.View(timeout=None)
+                        v.add_item(discord.ui.Button(label='Fix it', style=discord.ButtonStyle.success, custom_id=cid(n, 'g:fix:*')))
+                    await self.alert('👕 **%s**: %s in the wrong bag, so GearSwap can\'t put %s on, kupo: %s' % (
+                        n, 'a set piece is' if len(l) == 1 else '%d set pieces are' % len(l), 'it' if len(l) == 1 else 'them',
+                        ', '.join('**%s** (%s)' % (gears.items[i]['name'], gear_review.LABEL.get(bag, bag)) for _, i, bag in l[:12])), view=v, kind='gear')
 
         # --- tells and drops ---
         async def messages(self, st):

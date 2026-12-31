@@ -22,6 +22,7 @@ Claude on your PC). Mark, 12-29: "let's build bridge".
   //bridge update all      Bridge, AutoAttack, GearSwap, FindAll, GardenHelper (and MuleLogger on
                            Shadowhammer's PCs): loads what is not loaded, gets what is newer on GitHub, adds what is missing to scripts/init.txt
   //bridge farm <farm>      aa stop, then that farm (reloads AutoAttack only when it doesn't answer)
+  //bridge gear move <ids>  puts those pieces (item ids, with commas) into a wardrobe with room
   //bridge shutdown         finishes the fight, warps out, goes to the Mog Garden (AutoAttack does
                            both trips), then /shutdown; //bridge shutdown cancel stops that
 
@@ -131,10 +132,13 @@ v1.20.0 (Mark, 12-30 20:57: Restart farm did nothing after an update, pressed ov
 enough for it to load, and what was under way got lost when the update reloaded Bridge.
 v1.20.1 (Mark, 12-30 21:10: "AA stop and then farm restart is all that's needed"): //bridge farm reloads
 AutoAttack only when it doesn't answer or its file is newer than what runs.
+v1.21.0 (Mark, 12-30 21:31): the gear review: the bags in data/bags_<name>.json, //bridge gear move <ids>.
+After an update what ran before goes on: a farm of any kind, aa fight / pull / assist (when AA didn't
+carry on by itself).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.20.1'
+_addon.version = '1.21.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -142,6 +146,7 @@ local res = require('resources')
 local B = {t_in = 0, t_st = 0, echo = 0}
 local U = {}   -- v1.14.0: the other addons
 local R = {}   -- v1.20.0: the farm to start
+local M = {at = {}}   -- v1.21.0: the gear in the bags; at: when a set was last seen worn
 local Z = {gen = 0}   -- v1.13.0: the shutdown: step = what it is doing, failed = why it gave up
 -- v1.13.3: the game's answer to a /shutdown just sent (15:05:08 on 12-30, 13 s after the garden:
 -- "You cannot use that command at this time.")
@@ -175,7 +180,7 @@ end
 local ALLOW_DEFAULT = {
     '^aa$', '^aa%s', '^gh%s', '^gh$', '^ml%s', '^ml$', '^gs%s',
     '^lua [rlu] [%w_%-]+$', '^lua reload [%w_%-]+$', '^lua load [%w_%-]+$', '^lua unload [%w_%-]+$',
-    '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge update all$', '^bridge farm .+$', '^bridge update all now$', '^bridge status$',
+    '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge update all$', '^bridge farm .+$', '^bridge gear move [%d,]+$', '^bridge update all now$', '^bridge status$',
     '^bridge portrait$', '^bridge portrait files$', '^bridge portrait fast$', '^bridge shutdown$', '^bridge shutdown cancel$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
 }
 local function allow_list()
@@ -393,7 +398,7 @@ local function gear_status(st)
     if g then
         -- the same gear twice in a row (5 s apart): a set, not a swap on its way
         if same_gear(g, GEAR.now) then
-            if st == 1 then GEAR.tp = g elseif st == 0 then GEAR.idle = g end
+            if st == 1 then GEAR.tp, M.at.tp = g, os.time() elseif st == 0 then GEAR.idle, M.at.idle = g, os.time() end
         end
         GEAR.now = g
     end
@@ -402,7 +407,7 @@ end
 windower.register_event('action', function(act)
     if act and act.category == 3 then
         local p = windower.ffxi.get_player()
-        if p and act.actor_id == p.id then GEAR.ws = worn() or GEAR.ws end
+        if p and act.actor_id == p.id then GEAR.ws, M.at.ws = worn() or GEAR.ws, os.time() end
     end
 end)
 
@@ -868,6 +873,20 @@ local function id_list(t, pool)
     return table.concat(s, ',')
 end
 
+local id_list_all
+function id_list_all(t)   -- the worn ones too
+    local n, order = {}, {}
+    for i = 1, t.max or 80 do
+        local it = t[i]
+        if type(it) == 'table' and (it.id or 0) > 0 and it.id < 65535 then
+            if not n[it.id] then n[it.id] = 0; order[#order + 1] = it.id end
+            n[it.id] = n[it.id] + (it.count or 1)
+        end
+    end
+    table.sort(order)
+    for k, id in ipairs(order) do order[k] = id .. ':' .. n[id] end
+    return table.concat(order, ',')
+end
 local function build_status()
     local p = windower.ffxi.get_player()
     if not p then return nil end
@@ -919,7 +938,7 @@ local function build_status()
     S.totals = TOT
     S.dragons = dr_status(p.name)   -- v1.5.1
     S.gear, S.ffxi_path = gear_status(p.status), windower.ffxi_path   -- v1.6.0
-    S.aa = B.aa
+    S.aa, S.gear_at = B.aa, M.at
     S.visitant_end = visitant_end(p)   -- v1.3.1
     S.idle = os.time() - D.idle
     -- AA's farm status (written by AutoAttack v9.14+)
@@ -944,7 +963,7 @@ end
 windower.register_event('logout', function()
     PTS.ep, PTS.cp, PTS.xp, D.b, D.fight, B.aa = {}, {}, {}, {}, false, nil
     TOT = {sid = os.time(), kills = 0, ep = 0, cp = 0, xp = 0, deaths = 0}
-    HIT, D.dead, GEAR = {}, nil, {}
+    HIT, D.dead, GEAR, M.at = {}, nil, {}, {}
     V.timer, V.ends, V.disk, V.look = nil, nil, nil, nil
     D.idle = os.time()
 end)
@@ -961,6 +980,7 @@ windower.register_event('prerender', function()
     if H.from and now - H.from > (H.started and 16 or 6) then let_go('the pictures took too long') end
     U.tick(now)
     R.tick(now)
+    M.tick(now)
     if now >= B.t_st then B.t_st = now + 5; write_status() end
     if not B.busy and now >= B.t_in then
         B.t_in = now + (H.from and 0.3 or 2)
@@ -1099,7 +1119,13 @@ U.seen, U.t, U.lines = {}, 0, {}
 U.probe_text = [[
 -- Written by Bridge: run inside an addon, says that it is loaded and which version it is.
 local a = type(_addon) == 'table' and _addon or {}
-windower.send_command('bridge here ' .. tostring(a.name):gsub('%s', '') .. ' ' .. tostring(a.version))
+local m = ''
+if type(aa_running) == 'function' and type(aa_get_mode) == 'function' then
+    local ok, on = pcall(aa_running)
+    local ok2, mode = pcall(aa_get_mode)
+    m = ' ' .. (ok and on and ok2 and type(mode) == 'string' and mode:match('^%a+') or 'off')
+end
+windower.send_command('bridge here ' .. tostring(a.name):gsub('%s', '') .. ' ' .. tostring(a.version) .. m)
 ]]
 function U.ask()
     local p = DIR .. 'probe.lua'
@@ -1113,8 +1139,8 @@ function U.ask()
     windower.send_command('lua invoke "Bridge" dofile "' .. p .. '"')
     for _, a in ipairs(U.list) do windower.send_command('lua invoke "' .. a.dir .. '" dofile "' .. p .. '"') end
 end
-function U.here(name, v)
-    U.seen[(name or ''):lower()] = {v = v, at = os.clock()}
+function U.here(name, v, mode)
+    U.seen[(name or ''):lower()] = {v = v, at = os.clock(), mode = mode}
 end
 -- the second way: Windower's own list, which only goes to its console, so only with the console log on
 function U.console()
@@ -1265,6 +1291,20 @@ function U.farm()
     if not t or U.stopped and t <= U.stopped then return false end
     return math.abs(os.time() - t) < 90
 end
+-- v1.21.0: what to call it in "aa farm ..."
+function U.farm_name()
+    local p = windower.ffxi.get_player()
+    local f = p and io.open(windower.windower_path .. 'addons/autoattack/data/remote/' .. p.name .. '_farm.txt', 'r')
+    local s = f and f:read('*a') or ''
+    if f then f:close() end
+    if s:match('^[^\n]- running beads') then return 'beads' end
+    local n, rest = s:match('farm loop (.-) %-%- (.-)\n')
+    if n and s:match('^[^\n]- running') then
+        local want = rest:match(': have %d+ of (%d+)%.')
+        return n .. (want and ' ' .. want or '')
+    end
+    return B.aa and B.aa.mode == 'farm' and B.aa.what or nil
+end
 function U.step(s) U.beat = os.clock(); say('addons: ' .. s); out('addons: ' .. s) end
 -- v1.17.1: "now" = he was asked and said yes. A fight gets 20 s to end by itself (AA still fights
 -- then); after that it goes ahead unless his HP is under 50%, for up to 2 min.
@@ -1282,6 +1322,7 @@ function U.clear_now()
         end
     end
     if U.farm() then
+        if not R.next then local f = U.farm_name(); if f then R.set(f, true) end end   -- it goes on afterwards
         U.step('stopping the farm')
         windower.send_command('aa farm stop')
         coroutine.sleep(3)
@@ -1302,6 +1343,12 @@ function U.go(now)
     U.step('looking which are loaded')
     local t0 = os.clock()
     local known = U.look()
+    -- v1.21.0: aa fight / pull / assist goes on afterwards. AA carries on by itself when it updates
+    -- itself; R looks, and only says it again when it didn't.
+    local e_ = U.seen.autoattack
+    local mode = B.aa and (B.aa.mode == 'fight' or B.aa.mode == 'pull' or B.aa.mode == 'assist') and B.aa.mode
+        or e_ and (e_.mode == 'pull' or e_.mode == 'assist') and e_.mode
+    if mode and not R.next then R.set('=' .. mode, true) end
     local names = {'Bridge'}
     for _, a in ipairs(U.list) do
         local have = U.disk(a)
@@ -1316,8 +1363,12 @@ function U.go(now)
                 ok = U.wait(a, nil, 12)
                 what = what .. (known and ' loaded' or '')
             elseif v ~= have and v ~= '?' then   -- newer files than the ones it runs
-                windower.send_command('lua r ' .. a.dir)
+                windower.send_command(a.name == 'AutoAttack' and 'aa reload' or 'lua r ' .. a.dir)   -- aa reload: it remembers the fight
                 ok = U.wait(a, have, 12)
+                if not ok and a.name == 'AutoAttack' then   -- it doesn't even do that any more
+                    windower.send_command('lua r autoattack')
+                    ok = U.wait(a, have, 15)
+                end
                 what = what .. ' reloaded'
             end
             if not ok then note(a.name .. ' did not load')
@@ -1387,6 +1438,7 @@ function R.say(s)
     say('farm: ' .. s)
     if not heard then out('farm: ' .. s) end
 end
+function R.what(f) return f:sub(1, 1) == '=' and 'aa ' .. f:sub(2) or f end   -- "=fight": not a farm
 function R.clear()
     if R.next then R.next = nil; os.remove(R.file) end
 end
@@ -1400,7 +1452,7 @@ function R.set(farm, after)
     R.next = {who = n, farm = farm, restart = not after, at = os.time(), t = os.clock() + (after and 5 or 0)}
     local f = io.open(R.file, 'w')
     if f then f:write(table.concat({n, farm, after and 0 or 1, os.time()}, '|') .. '\n'); f:close() end
-    if after then R.say(farm .. ' starts again after the update.') end
+    if after then R.say(R.what(farm) .. ' starts again after the update.') end
 end
 function R.load()   -- what was on its way when Bridge was reloaded
     local f = io.open(R.file, 'r')
@@ -1414,6 +1466,17 @@ function R.go(j, gen)
     for _, a in ipairs(U.all) do if a.name == 'AutoAttack' then aa = a end end
     local function mine() return R.next == j and R.gen == gen and me_name() == j.who end
     if not U.way then U.look() end
+    if j.farm:sub(1, 1) == '=' then   -- aa fight, pull, assist
+        if not U.wait(aa, nil, 15) or not mine() then return end
+        coroutine.sleep(8)   -- AA's own "carrying on"
+        if not mine() then return end
+        U.wait(aa, nil, 5)
+        local e = U.seen.autoattack
+        if e and (e.mode == 'pull' or e.mode == 'assist') then return 'AutoAttack carries on.' end
+        if not mine() then return end
+        windower.send_command(R.what(j.farm))
+        return R.what(j.farm) .. ' again.'
+    end
     local function start(tries)   -- the farm command until AA says something about a farm
         for n = 1, tries do
             if not mine() then return end
@@ -1479,6 +1542,121 @@ function R.heard(s)
     end
 end
 R.load()
+
+-- ---------------------------------------------------------------------------
+-- v1.21.0: the bags for the gear review (data/bags_<name>.json, once a minute when something changed)
+-- and //bridge gear move <id,id,...>: those pieces into a wardrobe with room, by way of the inventory
+-- ---------------------------------------------------------------------------
+M.bags = {{0, 'inventory'}, {8, 'wardrobe'}, {10, 'wardrobe2'}, {11, 'wardrobe3'}, {12, 'wardrobe4'}, {13, 'wardrobe5'},
+    {14, 'wardrobe6'}, {15, 'wardrobe7'}, {16, 'wardrobe8'}, {5, 'satchel'}, {6, 'sack'}, {7, 'case'},
+    {1, 'safe'}, {9, 'safe2'}, {2, 'storage'}, {4, 'locker'}}
+M.house = {[1] = true, [9] = true, [2] = true, [4] = true}   -- only in the Mog House
+M.t = 0
+function M.write(now)
+    local p, all = windower.ffxi.get_player(), windower.ffxi.get_items()
+    if not (p and type(all) == 'table' and type(all.inventory) == 'table' and (all.inventory.max or 0) > 0) then return end
+    local o = {name = p.name, jobs = p.jobs, bags = {}}
+    for _, b in ipairs(M.bags) do
+        local t = all[b[2]]
+        if type(t) == 'table' and (t.max or 0) > 0 then
+            o.bags[b[2]] = {id = b[1], max = t.max, count = t.count or 0, off = t.enabled == false or nil, items = id_list_all(t)}
+        end
+    end
+    local s = json(o)
+    if s == M.last and not now then return end
+    M.last, o.at = s, os.time()
+    local f = io.open(DIR .. 'bags_' .. p.name .. '.json', 'w')
+    if f then f:write(json(o) .. '\n'); f:close() end
+end
+function M.tick(now)
+    if now < M.t or M.busy then return end
+    M.t = now + 60
+    M.write()
+end
+function M.find(bag, id)   -- a free one (not worn, not in the bazaar)
+    local t = windower.ffxi.get_items(bag)
+    if type(t) ~= 'table' or t.enabled == false then return nil end
+    for i = 1, t.max or 80 do
+        local it = t[i]
+        if type(it) == 'table' and it.id == id and (it.status or 0) == 0 then return i, it.count or 1 end
+    end
+end
+function M.gone(bag, i, id)   -- until that slot has changed
+    for _ = 1, 20 do
+        coroutine.sleep(0.25)
+        local it = windower.ffxi.get_items(bag, i)
+        if not it or it.id ~= id then return true end
+    end
+    return false
+end
+function M.room()
+    for _, b in ipairs(M.bags) do
+        if b[2]:find('^wardrobe') then
+            local t = windower.ffxi.get_items(b[1])
+            if type(t) == 'table' and t.enabled ~= false and (t.max or 0) > (t.count or 0) then return b[1], b[2] end
+        end
+    end
+end
+function M.one(id)
+    for _, b in ipairs(M.bags) do
+        if b[2]:find('^wardrobe') and M.find(b[1], id) then return 'is in a wardrobe already' end
+    end
+    local bag, name = M.room()
+    if not bag then return 'no wardrobe has room' end
+    local i, n = M.find(0, id)
+    if not i then
+        local info, locked = windower.ffxi.get_info() or {}, false
+        for _, b in ipairs(M.bags) do
+            if b[1] ~= 0 and not b[2]:find('^wardrobe') then
+                local k = M.find(b[1], id)
+                if k and M.house[b[1]] and not info.mog_house then locked = true
+                elseif k then
+                    local inv = windower.ffxi.get_items(0)
+                    if (inv.count or 0) >= (inv.max or 0) then return 'the inventory is full' end
+                    windower.ffxi.get_item(b[1], k, 1)
+                    if not M.gone(b[1], k, id) then return 'did not come out of the ' .. b[2] end
+                    for _ = 1, 12 do
+                        i, n = M.find(0, id)
+                        if i then break end
+                        coroutine.sleep(0.25)
+                    end
+                    if not i then return 'did not arrive in the inventory' end
+                    break
+                end
+            end
+        end
+        if not i then return locked and 'only in the Mog House' or 'not found, or you wear it' end
+    end
+    windower.ffxi.put_item(bag, i, n)
+    if not M.gone(0, i, id) then return 'did not go into ' .. name end
+    return 'moved to ' .. name, true
+end
+function M.move(list)
+    local ids = {}
+    for x in tostring(list or ''):gmatch('%d+') do ids[#ids + 1] = tonumber(x) end
+    if #ids == 0 then return end
+    if M.busy and os.clock() - M.busy < 300 then return out('gear done: busy') end
+    M.busy = os.clock()
+    coroutine.schedule(function()
+        local t0 = os.clock()
+        while Z.fighting() and os.clock() - t0 < 60 do coroutine.sleep(0.5) end
+        local moved, res_ = 0, {}
+        for _, id in ipairs(ids) do
+            local p = windower.ffxi.get_player()
+            if not p then break end
+            local r, ok
+            if Z.fighting() then r = 'you are in a fight'
+            elseif p.status ~= 0 then r = 'you are busy'
+            else r, ok = M.one(id) end
+            if ok then moved = moved + 1; coroutine.sleep(0.5) end
+            res_[#res_ + 1] = id .. '=' .. r
+        end
+        M.busy = nil
+        M.write(true)
+        say('gear: ' .. moved .. ' of ' .. #ids .. ' piece(s) moved to a wardrobe.')
+        out('gear done: ' .. table.concat(res_, '|'))
+    end, 0)
+end
 
 -- ---------------------------------------------------------------------------
 -- v1.13.0: //bridge shutdown -- everything happens here, so it goes on without Discord
@@ -1638,7 +1816,11 @@ windower.register_event('addon command', function(cmd, a1, a2, ...)   -- not "ar
         if after then table.remove(w, 1) end
         return R.set(table.concat(w, ' '), after)
     end
-    if cmd == 'here' then U.here(a1, a2)   -- an addon's answer to U.ask
+    if cmd == 'gear' then
+        if (a1 or ''):lower() == 'move' then M.move(a2) end
+        return
+    end
+    if cmd == 'here' then U.here(a1, a2, ...)   -- an addon's answer to U.ask
     elseif cmd == 'update' and (a1 or ''):lower() == 'all' then U.run((a2 or ''):lower() == 'now')
     elseif cmd == 'update' then
         B.update((a1 or ''):lower() == 'check')

@@ -11,6 +11,6 @@ v = re.search(r"_addon\.version = '([^']+)'", open('Bridge.lua', encoding='utf-8
 os.makedirs('releases', exist_ok=True)
 z = os.path.join('releases', 'Bridge v%s.zip' % v)
 with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED) as zf:
-    for f in ('Bridge.lua', 'README.md', 'bridge_bot.py', 'start_bot.bat', 'item_notes.txt'):
+    for f in ('Bridge.lua', 'README.md', 'bridge_bot.py', 'start_bot.bat', 'item_notes.txt', 'gear_review.py'):
         zf.write(f, 'Bridge/' + f)
 print('Release v%s -> %s' % (v, os.path.abspath(z)))
