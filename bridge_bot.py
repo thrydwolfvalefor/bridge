@@ -752,6 +752,64 @@ def look_newest():
             log.info('version of %s on GitHub: %s', repo, e)
 
 
+def main_file(folder):
+    return os.path.join(ADDON_DIR, folder, ('gearswap' if folder == 'GearSwap' else folder) + '.lua')
+
+
+def missing():
+    """The addons that aren't on this PC at all."""
+    return [a for a in tracked() if a[0] != 'Bridge' and not os.path.isfile(main_file(a[1]))]
+
+
+def install(name, folder, repo, branch):
+    """Puts an addon that isn't there into Windower's addons folder, from GitHub. Never touches a file that
+    exists. Returns its version; raises OSError or ValueError with the reason when it doesn't work."""
+    repo = 'thrydwolfvalefor/' + repo
+    m = re.search(rb'([0-9a-f]{40}) refs/heads/%s\s' % branch.encode(), fetch('https://github.com/%s/info/refs?service=git-upload-pack' % repo, 1000000))
+    if not m:
+        raise ValueError('GitHub has no %s of it' % branch)
+    sha, files = m.group(1).decode(), {}
+    if name == 'AutoAttack':   # by its manifest: all but the 180 MB of walk meshes, which it gets zone by zone
+        raw = 'https://raw.githubusercontent.com/%s/%s/' % (repo, sha)
+        files['manifest.txt'] = fetch(raw + 'manifest.txt', 100000)
+        for f, size in re.findall(r'^\w+=([\w./-]+) (\d+)', files['manifest.txt'].decode('utf-8', 'replace'), re.M):
+            if not f.startswith('mesh/'):
+                files[f] = fetch(raw + f, 20000000)
+                if len(files[f]) != int(size):
+                    raise ValueError('%s came incomplete' % f)
+    else:
+        with zipfile.ZipFile(io.BytesIO(fetch('https://codeload.github.com/%s/zip/%s' % (repo, sha), 60000000))) as z:
+            for i in z.infolist():
+                f = i.filename.partition('/')[2]   # without the folder GitHub puts around it
+                if f and not i.is_dir() and not f.startswith('.git'):
+                    files[f] = z.read(i)
+    main = os.path.basename(main_file(folder))
+    v = re.search(rb"^_addon\.version\s*=\s*['\"]([\d.]+)", files.get(main, b''), re.M)
+    if not v:
+        raise ValueError('%s is not in it' % main)
+    for f in files:
+        p = f.split('/')
+        if '..' in p or '' in p or ':' in f or '\\' in f:
+            raise ValueError('odd file name: %s' % f)
+    root = os.path.join(ADDON_DIR, folder)
+    for f in sorted(files, key=lambda f: f == main):   # the addon's own file last: until then it counts as missing
+        p = os.path.join(root, *f.split('/'))
+        if not os.path.exists(p):
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p + '.new', 'wb') as g:
+                g.write(files[f])
+            os.replace(p + '.new', p)
+    return v.group(1).decode()
+
+
+def fetch(url, limit):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Bridge'}), timeout=60) as r:
+        b = r.read(limit + 1)
+    if len(b) > limit:
+        raise ValueError('more than expected')
+    return b
+
+
 def installed(name, folder):
     """The version of an addon's file on this PC (read again when it changed). None = not there."""
     p = os.path.join(ADDON_DIR, folder, ('gearswap' if folder == 'GearSwap' else folder) + '.lua')
@@ -3228,6 +3286,15 @@ def make_bot(cfg, game):
                 await it.response.defer(ephemeral=True, thinking=True)
                 log.info('%s (%s) -> %s: update addons', it.user, it.user.id, name)
                 self.watch.quiet[name] = time.time() + 300
+                fresh = []
+                for a in missing():   # not on this PC at all: from GitHub; the game loads them below
+                    await it.edit_original_response(content='📥 Installing %s…' % a[0])
+                    try:
+                        v = await asyncio.to_thread(install, *a)
+                        fresh.append('%s v%s installed from GitHub' % (a[0], v))
+                    except (OSError, ValueError, zipfile.BadZipFile) as e:
+                        fresh.append('%s could not be installed: %s' % (a[0], cut(str(e), 150)))
+                    log.info('install: %s', fresh[-1])
                 self.after = farm and yes and self.state['farms'].get(name) or None
                 if self.after and bad_command(self.after):
                     self.after = None
@@ -3262,7 +3329,7 @@ def make_bot(cfg, game):
                 if done is None:
                     text = 'No answer from Bridge, kupo. In the game, try `//lua r bridge`.' if not step else 'It never finished, kupo. The last word was: %s' % step
                 else:
-                    text = '🔧 **Addons on %s**\n%s' % (PC, '\n'.join('- ' + first_up(x) for x in done.split(' | ')))
+                    text = '🔧 **Addons on %s**\n%s' % (PC, '\n'.join('- ' + first_up(x) for x in fresh + done.split(' | ')))
                     if self.after and 'nothing was changed' not in done and not done.startswith('not now'):
                         text += '\n- **%s** starts again now' % self.after
                     if 'Bridge updated' in done:
