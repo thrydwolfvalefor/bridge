@@ -130,6 +130,8 @@ The bot photographs the game window itself. If Windows doesn't allow that, it as
 - A tell comes to you as a direct message with a **Reply** button. AutoAttack's own messages are left out.
 - In Command…, `alert <item>` tells you when that item drops into your treasure pool; `alert off <item>` stops it and `alert list` shows the list.
 
+**Sortie plates** on the card: the normal plate is ready 20 hours after you enter Sortie. Ruspix's plate fills only with the time you could have entered and didn't (1 second for every 5), so from empty it is full 5 days after your last entry. Bridge reads the game's own numbers when you enter; until it has seen one entry on this PC the line says "about" (from FindAll). Entering from another PC isn't seen here.
+
 The bottom of the card shows the PC and how Bridge, AutoAttack, GearSwap, FindAll and GardenHelper (and MuleLogger on Shadowhammer's PCs) are doing there: **Not loaded**, **Outdated** (GitHub has a newer version than the one running) and **Updated**. Bridge asks the addons every 30 seconds, GitHub is looked up every 2 minutes. **Update Addons** loads and updates them all.
 
 ### Who can do what
@@ -153,7 +155,7 @@ In `data/bot_config.json` (restart the bot after a change):
 | `allowed_users` | User IDs that may press the buttons, besides the bot's owner. |
 | `owner_allowed` | `false`: the bot's owner can't press buttons and gets no alerts here. |
 | `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |
-| `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. The kinds: start, item, idle, gone, back, dead, full, stop, visitant, tell, drop, stuck (a farm where nothing dies and no step gets done for 15 minutes; 45 for dragons), ep (EP/hr well under what the camp gave before), low (supplies), reraise (it was on and isn't any more), party (a player in the party is down, left or disconnected), plate (a new Sortie plate is ready, from FindAll's timer). |
+| `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. The kinds: start, item, idle, gone, back, dead, full, stop, visitant, tell, drop, stuck (a farm where nothing dies and no step gets done for 15 minutes; 45 for dragons), ep (EP/hr well under what the camp gave before), low (supplies), reraise (it was on and isn't any more), party (a player in the party is down, left or disconnected), plate (a new Sortie plate is ready, or Ruspix's plate is full). |
 | `alerts_silent` | Kinds that come without a sound: `["start", "item", "back", "low", "plate"]`. **Mute 1 hour** turns all of this PC's alerts off for an hour; press it again to end that. |
 | `low` | When supplies count as low: `{"prism_powder": 12, "silent_oil": 12, "red_curry": 4}`. `reraise3` and `instant_warp` work too. |
 | `summary` | When to send the morning summary, by this PC's clock (`"08:00"`; `""` for none). It covers the last 12 hours: kills, EP, CP, dragons, farmed items and deaths, with a graph of EP/hr and DPS. |

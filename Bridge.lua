@@ -116,10 +116,12 @@ v1.17.1 (Mark, 12-30 20:11: "When I give a confirmation to update add-ons, it sh
 //bridge update all now = the Yes: stops the farm itself and goes ahead. It only holds back while he is
 fighting below 50% HP. A farm that was just stopped no longer counts as running (AA's farm file says
 "running" for up to 90 s after: 20:08:42 stopped, 20:08:54 refused).
+v1.18.0 (Mark, 12-30 20:16: "get a timer on the ruspix plate"): Ruspix's plate next to the Sortie plate, on
+the card and as an alert. Bridge reads the game's own lines at Sortie and at Ruspix (data/plates/).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.17.1'
+_addon.version = '1.18.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -690,6 +692,56 @@ local function dr_status(name)
     return #l > 0 and l or nil
 end
 
+-- ---------------------------------------------------------------------------
+-- v1.18.0: Ruspix's plate. 72000 = full; it gets 1 s for each 5 s you could have entered Sortie
+-- (20 h after the last entry) and didn't, booked when you enter: "Your Ruspix's plate receives N
+-- seconds ... It currently has M seconds remaining." (M = what is in it). Traded to Ruspix it starts
+-- again with the time since the last entry (12-24: entered 23:34:06, traded 00:35:19, 3677 s in it).
+-- data/plates/<name>.txt: charge, entered. Worked out from Shadowhammer's logs, 12-05 to 12-26.
+-- ---------------------------------------------------------------------------
+local PL = {}
+function PL.file(n) return DIR .. 'plates/' .. n .. '.txt' end
+function PL.read(n)
+    local f, t = io.open(PL.file(n), 'r'), {}
+    if f then
+        for l in f:lines() do local k, v = l:match('^(%a+)=(%d+)'); if k then t[k] = tonumber(v) end end
+        f:close()
+    end
+    return t
+end
+function PL.save(n, t)
+    local d = DIR .. 'plates/'
+    if windower.create_dir and not (windower.dir_exists and windower.dir_exists(d)) then pcall(windower.create_dir, d) end
+    local f = io.open(PL.file(n), 'w')
+    if not f then return end
+    for _, k in ipairs({'charge', 'entered'}) do if t[k] then f:write(k .. '=' .. math.floor(t[k]) .. '\n') end end
+    f:close()
+end
+function PL.heard(text)
+    if not text:find('plate', 1, true) then return end
+    local s = text:gsub('[\30\31].', ''):gsub('[%z\1-\31\127]', '')
+    local n = me_name()
+    if not n or s:find('[', 1, true) == 1 then return end
+    local m = s:match("Your Ruspix's plate receives %d+ seconds .- currently has (%d+) seconds")
+    local full = s:find("Your Ruspix's plate is currently full", 1, true)
+    if m or full then
+        local t = PL.read(n)
+        t.charge = m and math.min(72000, tonumber(m)) or 72000
+        PL.save(n, t)
+    elseif s:find("Your shiny Ra'Kaznarian plate loses its potency", 1, true) then   -- into Sortie
+        local t = PL.read(n)
+        t.entered = os.time()
+        PL.save(n, t)
+    elseif s:find("Your dull Ra'Kaznarian plate's power returns", 1, true) then
+        local i = windower.ffxi.get_info()
+        if i and i.zone == 281 then   -- Leafallia: traded to Ruspix (elsewhere: the 20 h are over)
+            local t = PL.read(n)
+            t.charge = t.entered and math.max(0, math.min(72000, os.time() - t.entered)) or 0
+            PL.save(n, t)
+        end
+    end
+end
+
 -- what the addons say after a command
 windower.register_event('incoming text', function(text)
     local s = tostring(text or ''):gsub('[%z\1-\31\127]', '')
@@ -697,6 +749,7 @@ windower.register_event('incoming text', function(text)
     visitant_heard(s)
     dr_heard(text or '', s)
     Z.heard(s)
+    PL.heard(tostring(text or ''))
     if U.heard then U.heard(s) end
     if os.clock() > B.echo then return end
     if s:find('[AA]', 1, true) or s:find('GardenHelper', 1, true) or s:find('MuleLogger', 1, true)

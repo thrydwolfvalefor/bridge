@@ -405,19 +405,44 @@ class Game:
         return res
 
     def plates(self):
-        """FindAll's Sortie plate timers: name -> (has the shiny one, entered at, a new one is ready at)."""
+        """The Sortie plate timers: name -> (has the shiny one, entered at, a new one is ready at,
+        Ruspix's plate: None or (how full 0..1, full at, exact)). From FindAll, and what Bridge read
+        in the game (data/plates, exact for Ruspix's); the later entry counts."""
         d, res = os.path.join(self.data, '..', '..', 'findAll', 'platelog'), {}
-        try:
-            for x in os.listdir(d):
-                if x.lower().endswith('.lua'):
-                    with open(os.path.join(d, x), 'rb') as f:
-                        t = decode(f.read())
-                    m = re.search(r'^\s*entered = (\d+)', t, re.M)
-                    shiny = bool(re.search(r'^\s*shiny = true', t, re.M))
-                    if m or shiny:
-                        res[x[:-4]] = shiny, int(m.group(1)) if m else 0, int(m.group(1)) + 72000 if m else 0
-        except OSError:
-            pass
+        names = set()
+        for folder in (d, os.path.join(self.data, 'plates')):   # either is enough
+            if os.path.isdir(folder):
+                names.update(os.path.splitext(x)[0] for x in os.listdir(folder) if x.lower().endswith(('.lua', '.txt')))
+        for n in names:
+            try:
+                with open(os.path.join(d, n + '.lua'), 'rb') as f:
+                    t = decode(f.read())
+            except OSError:
+                t = ''
+            m = re.search(r'^\s*entered = (\d+)', t, re.M)
+            shiny = bool(re.search(r'^\s*shiny = true', t, re.M))
+            entered = int(m.group(1)) if m else 0
+            own = {}
+            try:
+                with open(os.path.join(self.data, 'plates', n + '.txt')) as f:
+                    own = {k: int(v) for k, v in re.findall(r'^(\w+)=(\d+)', f.read(), re.M)}
+            except OSError:
+                pass
+            e, charge, ruspix = own.get('entered', 0), own.get('charge'), None
+            if charge is not None and e:
+                if entered > e + 60:   # into Sortie while Bridge wasn't there: what it got then
+                    charge = min(72000, charge + max(0, entered - e - 72000) / 5)
+                    e = entered
+                ruspix = charge, e + 72000, True
+            elif re.search(r'^\s*ruspix = true', t, re.M) and (r := re.search(r'^\s*ready = (\d+)', t, re.M)):
+                h = re.search(r'^\s*excess = ([\d.]+)', t, re.M)
+                ruspix = float(h.group(1)) * 720 if h else 0, int(r.group(1)), False
+            if ruspix:
+                c, start, exact = ruspix
+                ruspix = min(1, (c + max(0, time.time() - start) / 5) / 72000), int(start + max(0, 72000 - c) * 5), exact
+            entered = max(entered, e)
+            if entered or shiny:
+                res[n] = shiny, entered, entered + 72000 if entered else 0, ruspix
         return res
 
     def out_since(self, name, pos):
@@ -1951,8 +1976,12 @@ def make_bot(cfg, game):
         else:
             d = []
         if on and name in marks['plates']:
-            shiny, _, at = marks['plates'][name]
+            shiny, _, at, ruspix = marks['plates'][name]
             d.append('🔷 Sortie plate: %s' % ('**have it**' if shiny else '**ready**' if now >= at else 'ready <t:%d:R>' % at))
+            if ruspix:
+                part, full, exact = ruspix
+                d.append("🟣 Ruspix's plate: %s" % ('**full**, trade it to Ruspix' if part >= 1 else
+                                                    '%s%d%%, full <t:%d:R>' % ('' if exact else 'about ', part * 100, full)))
         if on and marks['mute'] > now:
             d.insert(0, '🔕 Alerts are off until <t:%d:t>' % marks['mute'])
         if on and s.get('shutdown'):
@@ -2382,10 +2411,17 @@ def make_bot(cfg, game):
             return {int(x) for x in cfg['alert_users']} or (self.owners if cfg['owner_allowed'] else set())
 
         async def sortie(self, now):
-            """A new Sortie plate can be picked up: said once for each entry."""
+            """A new Sortie plate can be picked up, or Ruspix's plate is full: each said once for each entry."""
             marks['plates'] = await asyncio.to_thread(game.plates)
-            told = self.state.setdefault('plates', {})
-            for n, (shiny, entered, at) in marks['plates'].items():
+            told, full = self.state.setdefault('plates', {}), self.state.setdefault('ruspix', {})
+            for n, (_, entered, _, ruspix) in marks['plates'].items():
+                if not ruspix or ruspix[0] < 1 or full.get(n) == entered or now < marks['mute']:
+                    continue
+                full[n] = entered
+                save_json(STATE, self.state)
+                if now - ruspix[1] < 43200 and cfg['alerts'] and 'plate' not in cfg['alerts_off']:
+                    await self.alert("🟣 **%s**'s Ruspix's plate is full! Trade it to Ruspix in Leafallia for an extra Sortie, kupo!" % n, kind='plate')
+            for n, (shiny, entered, at, _) in marks['plates'].items():
                 if not entered or told.get(n) == entered or now < at or now < marks['mute']:
                     continue
                 told[n] = entered
