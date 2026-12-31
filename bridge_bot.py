@@ -71,6 +71,8 @@ BUTTONS = [
     {'label': 'GH full', 'style': 'green', 'commands': ['gh full'], 'row': 2},
     {'label': 'ML smart', 'style': 'green', 'commands': ['ml smart'], 'not_on': FRIENDS, 'row': 2},
     {'label': 'ML login', 'style': 'green', 'commands': ['ml login'], 'not_on': FRIENDS, 'row': 2},
+    # everyone
+    {'label': 'Friends', 'style': 'blue', 'show': 'friends', 'row': 2},
     # Bridge and the PC
     {'label': 'Mute 1 hour', 'style': 'grey', 'show': 'mute', 'row': 2},
     {'label': 'Command…', 'style': 'grey', 'edit': '', 'row': 3},
@@ -861,6 +863,52 @@ def pace(s):
     if d.get('party'):
         out.append('💥 **%s** DPS' % short(d['party']) + (' (%s %s)' % (s.get('name'), short(d['me'])) if d.get('me') and d['me'] != d['party'] else ''))
     return ' · '.join(out)
+
+
+def read_card(embeds):
+    """A card as posted on Discord, by whichever PC -> what it says, or None when it isn't one."""
+    text = '\n'.join(e.description or '' for e in embeds)
+    up = re.search(r'Updated <t:(\d+):R>', text)
+    top = []
+    for l in (embeds[0].description or '').split('\n') if embeds else ():
+        m = re.fullmatch(r'\*\*(.+)\*\*', l)
+        if not m:
+            break
+        top.append(m.group(1))
+    if not up or len(top) < 3:
+        return None
+    foot_ = next((e.footer.text for e in reversed(embeds) if e.footer and e.footer.text), '')
+    c = {'name': top[0], 'job': top[1] if len(top) > 3 else '', 'place': top[-2], 'doing': top[-1], 'updated': int(up.group(1)), 'pc': foot_.split('\n')[0].split(' · ')[0], 'more': []}
+    for l in text.split('\n')[len(top):]:
+        if l and not l.startswith(('Updated', '❤️', '🔕', '🔷', '**')):
+            c['more'].append(l)
+    for e in embeds:
+        for f in e.fields:
+            if f.name and f.name != '\u200b':   # the farm: how many so far, how far the loop is, the step
+                have = re.search(r'\((?:currently )?([^()]+)\)$', f.name)
+                rows = [re.sub(r'^[🟩⬛ ]+', '', r) for r in f.value.split('\n')]
+                c['more'] += (['🎒 **%s** so far' % have.group(1)] if have else []) + [r for r in rows[:2] if r and not r.startswith(('⏳', '🏁', 'Started'))]
+    return c
+
+
+def short_text(x, n):
+    return x if len(x) <= n else x[:n - 1].rstrip() + '…'
+
+
+def friends_text(cards, now):
+    """Who is on, where and what they do; then the others, the latest first."""
+    best = {}
+    for c in cards:
+        if c['name'] not in best or c['updated'] > best[c['name']]['updated']:
+            best[c['name']] = c
+    on, off = [], []
+    for c in sorted(best.values(), key=lambda c: (-c['updated'] // 86400, c['name'])):
+        if c['doing'] != 'Offline' and now - c['updated'] < 120:
+            l = '🟢 **%s**%s\n📍 %s · %s' % (c['name'], ' · ' + c['job'] if c['job'] else '', c['place'], c['doing'])
+            on.append(l + ('\n' + short_text(' · '.join(c['more']), 250) if c['more'] else ''))
+        else:
+            off.append((-c['updated'], '⚫ **%s** · %s <t:%d:R> · %s' % (c['name'], 'offline, last seen' if c['doing'] == 'Offline' else 'no word, last seen', c['updated'], c['place'])))
+    return short_text('\n\n'.join(on + (['\n'.join(t for _, t in sorted(off))] if off else [])) or 'No cards found, kupo.', 4000), len(on)
 
 
 def dragon_totals(s):
@@ -2144,6 +2192,7 @@ def make_bot(cfg, game):
             self.watch, self.owners, self.shown = Watcher(cfg['alerts_off'], cfg['low']), set(), {}
             self.chan, self.said, self.next_cards, self.next_plates = None, None, 0, 0
             marks['mute'] = self.state.get('mute_until') or 0
+            self.card_chans, self.friends_all = set(), 0
             self.ledger, self.next_save = Ledger(self.state), 0
             self.restart = self.updating = False
             self.up, self.picks, self.tries, self.camera = {}, {}, {}, asyncio.Lock()
@@ -2485,6 +2534,44 @@ def make_bot(cfg, game):
             v.add_item(discord.ui.Button(label=buttons[i]['label'], style=discord.ButtonStyle.primary, custom_id=cid(name, 'b:' + keys[i])))
             return v
 
+        async def friends(self, it):
+            """Everyone with a Bridge on this server: read off the cards their PCs post here."""
+            await it.response.defer(ephemeral=True, thinking=True)
+            cards, me = [], self.user.id
+
+            async def look(c):
+                p = c.permissions_for(c.guild.me)
+                if not (p.view_channel and p.read_message_history):
+                    return
+                # only what whoever pressed can see too
+                seen = not (hasattr(it.user, 'guild') and it.user.guild == c.guild) or c.permissions_for(it.user).view_channel
+                try:
+                    async for m in c.history(limit=30):
+                        if m.author.id == me and m.embeds:
+                            x = read_card(m.embeds)
+                            if x:
+                                self.card_chans.add(c.id)
+                                if seen:
+                                    cards.append(x)
+                except discord.HTTPException as e:
+                    log.info('friends: #%s not read: %s', c.name, e)
+            now = time.time()
+            chans = [c for g in self.guilds for c in g.text_channels]
+            if now - self.friends_all < 600:   # where cards are doesn't change much
+                chans = [c for c in chans if c.id in self.card_chans]
+            else:
+                self.friends_all = now
+            for i in range(0, len(chans), 5):
+                await asyncio.gather(*(look(c) for c in chans[i:i + 5]))
+            text, n = friends_text(cards, now)
+            e = discord.Embed(title='Friends: %d online' % n, description=text, colour=0x3BA55D if n else 0x747F8D)
+            e.set_footer(text='Everyone whose PC runs Bridge and its bot on this server.')
+            v = discord.ui.View(timeout=None)
+            i = next((i for i, b in enumerate(buttons) if b.get('show') == 'friends'), None)
+            if i is not None:
+                v.add_item(discord.ui.Button(label='Refresh', style=discord.ButtonStyle.secondary, custom_id=cid(ALL, 'b:' + keys[i])))
+            await it.edit_original_response(embed=e, view=v)
+
         async def mute(self, it):
             now = time.time()
             marks['mute'] = 0 if marks['mute'] > now else int(now + 3600)
@@ -2592,6 +2679,8 @@ def make_bot(cfg, game):
                         await self.new_portrait(it, name)
                     elif b.get('show') in ('inventory', 'junk'):
                         await self.bag_page(it, seen)
+                    elif b.get('show') == 'friends':
+                        await self.friends(it)
                     elif b.get('show') == 'mute':
                         await self.mute(it)
                     elif b.get('show') == 'shutdown':

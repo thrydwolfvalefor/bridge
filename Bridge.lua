@@ -123,10 +123,12 @@ v1.18.2 (Mark, 12-30): the farm bar stays at 100% from the last pop until the NM
 are counted; the bot only.
 v1.18.3 (Mark, 12-30: "which vorseals are unlocked, and which are ready to be purchased"): first step, what
 Affi, Dremi and Shiftrix send is written to data/vorseals_<character>_raw.txt; nothing is sent or chosen.
+v1.19.0 (Mark, 12-30: "a status of all your friends and where they're at and what they're doing"): a Friends
+button; the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.18.3'
+_addon.version = '1.19.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
