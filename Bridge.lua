@@ -146,10 +146,11 @@ carry on by itself).
   v1.26.1  no vorseal reading while AutoAttack farms or fights: it talks to the same NPCs.
   v1.27.0  Bot: Update Addons installs the addons that aren't on the PC.
   v1.27.1  Bot: Update Addons also replaces addons too old to update themselves.
+  v1.28.0  Domain Points (held, today) and the charges on Emporox's Ring in the status.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.27.1'
+_addon.version = '1.28.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -882,8 +883,61 @@ function VR.keep(n, new)
         f:close()
     end
 end
+-- v1.28.0: Domain Points: held, and got since the last reset (0:00 in Japan = 15:00 GMT; 100 a day at most, the
+-- game says so after every dragon). From that message, and from the currencies.
+VR.D = {}
+function VR.dp(n)
+    if VR.D.name ~= n then
+        VR.D = {name = n}
+        local f = io.open(DIR .. 'domain_' .. n .. '.txt', 'r')
+        if f then
+            for l in f:lines() do local k, v = l:match('^(%a+)=(%d+)'); if k then VR.D[k] = tonumber(v) end end
+            f:close()
+        end
+    end
+    return VR.D
+end
+function VR.dp_set(n, held, today)
+    local d = VR.dp(n)
+    if d.held == held and d.today == today and d.at and os.time() - d.at < 3600 then return end
+    d.held, d.today, d.at = held, today, os.time()
+    local f = io.open(DIR .. 'domain_' .. n .. '.txt', 'w')
+    if f then f:write(string.format('held=%d\ntoday=%d\nat=%d\n', held, today, d.at)); f:close() end
+end
+function VR.dp_status(n)
+    local d = VR.dp(n)
+    if not (d.held and d.at) then return nil end
+    local function day(t) return math.floor((t + 32400) / 86400) end
+    return {held = d.held, today = day(d.at) == day(os.time()) and d.today or 0, max = 100, reset = (day(os.time()) + 1) * 86400 - 32400}
+end
+windower.register_event('incoming text', function(text)
+    if not text:find('Domain Points Held', 1, true) then return end
+    local n = me_name()
+    local t = text:gsub(',', '')
+    local today, held = t:match('Domain Points Acquired: (%d+)'), t:match('Domain Points Held: (%d+)')
+    if n and today and held and t:sub(1, 1) ~= '[' then VR.dp_set(n, tonumber(held), tonumber(today)) end
+end)
+-- the charges left on Emporox's Ring (28470, 3 at most): the second byte of what the item carries
+function VR.ring(items)
+    for _, b in ipairs({'inventory', 'wardrobe', 'wardrobe2', 'wardrobe3', 'wardrobe4', 'wardrobe5', 'wardrobe6', 'wardrobe7', 'wardrobe8', 'satchel', 'sack', 'case'}) do
+        local t = items[b]
+        if type(t) == 'table' then
+            for i = 1, (t.max or 80) do
+                local it = t[i]
+                if type(it) == 'table' and it.id == 28470 then
+                    local c = type(it.extdata) == 'string' and it.extdata:byte(2)
+                    return c and c <= 3 and c or nil
+                end
+            end
+        end
+    end
+end
 function VR.money(d)   -- the currencies came: beads and silt, wherever you are
     local n = me_name()
+    if n and #d >= 0x8C then
+        local held, today = vr_num(d, 0x85, 4), vr_num(d, 0x89, 4)
+        if held < 1000000 and today <= 1000 then VR.dp_set(n, held, today) end
+    end
     local t = n and VR.load(n)
     if not t or not t.at_npc then return end
     local beads, silt = vr_num(d, 0x4B, 2), vr_num(d, 0x4D, 4)
@@ -1260,6 +1314,7 @@ local function build_status()
     S.totals = TOT
     S.dragons = dr_status(p.name)   -- v1.5.1
     S.vorseals = VR.status(p.name)   -- v1.23.0
+    S.domain, S.emp_ring = VR.dp_status(p.name), VR.ring(items)   -- v1.28.0
     S.gear, S.ffxi_path = gear_status(p.status), windower.ffxi_path   -- v1.6.0
     S.aa, S.gear_at = B.aa, M.at
     S.visitant_end = visitant_end(p)   -- v1.3.1

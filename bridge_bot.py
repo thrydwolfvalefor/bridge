@@ -1076,6 +1076,15 @@ def vorseal_line(v, dragons=()):
     return '\n'.join(l)
 
 
+def domain_line(d, now):
+    if not d or d.get('held') is None:
+        return ''
+    today, most = d.get('today') or 0, d.get('max') or 100
+    if d.get('reset') and now >= d['reset']:   # the character went offline before the reset
+        today = 0
+    return '🎖️ Domain Points: %s · %s' % (format(d['held'], ','), '%d today (max)' % today if today >= most else '%d of %d today' % (today, most))
+
+
 def vorseal_text(v, dragons=()):
     if not v:
         return ('Nothing read yet, kupo. Stand still for a few seconds next to Affi (Escha - Zi\'Tah), Dremi (Escha - Ru\'Aun) or Shiftrix (Reisenjima): '
@@ -1233,6 +1242,8 @@ def bags_party(s, cfg):
         return None if n is None else 'Yes' if n else 'No'
     left = [('Inv', s.get('inventory')), ('Prism', s.get('prism_powder')), ('Oil', s.get('silent_oil')),
             ('Curry', s.get('red_curry')), ('RR III', yes(s.get('reraise3'))), ('Warp', yes(s.get('instant_warp')))]
+    if s.get('emp_ring') is not None:
+        left.append(('Emp Ring', '%d/3' % s['emp_ring']))
     if cfg['show_gil']:
         left.append(('Gil', '{:,}'.format(int(s.get('gil') or 0))))
     left = ['%-6s %s' % (k, '-' if v is None else v) for k, v in left]
@@ -2322,6 +2333,8 @@ def make_bot(cfg, game):
             low += '\n' + plate   # right under the block
         if s.get('vorseals'):
             low += '\n' + vorseal_line(s['vorseals'], s.get('dragons'))
+        if domain_line(s.get('domain'), now):
+            low += '\n' + domain_line(s['domain'], now)
         e.add_field(name='\u200b', value=low, inline=False)   # the empty name is the space above it
         return cards
 
