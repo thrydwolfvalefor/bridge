@@ -543,6 +543,7 @@ def farm_info(s, now):
 
     def find(rx):
         return next((x for x in (re.search(rx, l) for l in text) if x), None)
+    f['di'] = bool(re.search(r'running beads\s*$', lines[0]) or find(r'farm beads (not )?running'))
     h = find(r'farm loop (.+?) -- (\d+) of (\d+) steps done')
     if h:
         f.update(item=h.group(1), farm=h.group(1), done=int(h.group(2)), total=int(h.group(3)))
@@ -623,8 +624,33 @@ def first_up(x):
     return x[:1].upper() + x[1:]
 
 
+def di_text(f):
+    """AutoAttack's lines about the bead farm, in Mark's words (12-31), without saying one thing twice."""
+    out, going = [], None
+    for l in f['lines']:
+        m = re.search(r'farm beads (?:running|not running) -- (.+?); (\d+) escha beads from (\d+) dragons? \((\d+)/h\)', l)
+        if m:
+            out.append('Farm DI%s: %s\n%s beads from %s dragon%s (%s/hr)' % (' running' if f['running'] else '', m.group(1), format(int(m.group(2)), ','), m.group(3), '' if m.group(3) == '1' else 's', format(int(m.group(4)), ',')))
+            continue
+        m = re.match(r'going for: (.+?) \((\w+)\)\.$', l)
+        if m:
+            going = m.group(1)
+            how = {'warn': 'about to appear', 'adds': 'its adds are up'}.get(m.group(2))
+            out.append('Going for: ' + going + (' (%s)' % how if how else ''))
+            continue
+        m = re.match(r'next: (.+?) -- ', l)
+        if m and m.group(1) == going:
+            continue   # the same one again
+        l = re.sub(r'; escha beads kept: \d+\.$', '', l)   # the beads are in the row below
+        if l != 'dragons: none kept yet':
+            out.append(first_up(l.rstrip('.')))
+    return '\n'.join(out)
+
+
 def farm_text(f, full=False):
     """The farm in a few lines (Discord markdown): on the card, and longer for a "show": "farm" button."""
+    if f.get('di'):
+        return di_text(f)[:900]
     if not f.get('item'):   # AA's wording changed, or a farm of another kind
         return '\n'.join(f['lines'])[:300]
     total = max(1, f['total'])
@@ -682,7 +708,7 @@ def farming(a):
 
 def farm_title(f):
     if not f.get('item'):
-        return 'Farming'
+        return 'Farming Domain Invasion' if f.get('di') else 'Farming'
     have = ' (currently %d%s)' % (f['have'], ' of %d' % f['want'] if f.get('want') else '') if 'have' in f else ''
     return 'Farming %s%s' % (many(f['item']), have)
 
@@ -926,7 +952,7 @@ def headline(s, f, on, now, cfg):
     if act == 'dead' or s.get('status') == 'dead':
         return 'Dead', True
     if f and f['running'] and f['age'] < 90:
-        return 'Farming' + (' ' + many(f['item']) if f.get('item') else ''), False
+        return 'Farming' + (' ' + many(f['item']) if f.get('item') else ' Domain Invasion' if f.get('di') else ''), False
     if a.get('mode') == 'farm':
         return 'Farming ' + farming(a), False
     if a.get('mode') and s.get('idle', 0) < 300:
@@ -995,7 +1021,7 @@ def read_card(embeds):
     foot_ = next((e.footer.text for e in reversed(embeds) if e.footer and e.footer.text), '')
     c = {'name': top[0], 'job': top[1] if len(top) > 3 else '', 'place': top[-2], 'doing': top[-1], 'updated': int(up.group(1)), 'pc': foot_.split('\n')[0].split(' · ')[0], 'more': []}
     for l in text.split('\n')[len(top):]:
-        if l and not l.startswith(('Updated', '❤️', '🔕', '🔷', '**')):
+        if l.strip('\u200b ') and not l.startswith(('Updated', '❤️', '🔕', '🔷', '**')):
             c['more'].append(l)
     for e in embeds:
         for f in e.fields:
@@ -1246,7 +1272,7 @@ def bags_party(s, cfg):
     left.append(('Emp Ring', 'No' if ring is None else '%d/3' % ring if ring >= 0 else '?'))
     if cfg['show_gil']:
         left.append(('Gil', '{:,}'.format(int(s.get('gil') or 0))))
-    left = ['%-6s %s' % (k, '-' if v is None else v) for k, v in left]
+    left = ['%-8s %s' % (k, '-' if v is None else v) for k, v in left]   # 8: Emp Ring
     right = []
     for p in party_list(s):
         n = str(p.get('name'))
@@ -2315,8 +2341,10 @@ def make_bot(cfg, game):
         e.description = '\n'.join(top + d).strip() or None
         t, text = status_block(s, f, on, now)
         # the top says what is being done; here only how it goes
-        t = re.sub(r'Status: (Farming )?', '', t)
+        t = re.sub(r'Status: (Farming (?!Domain Invasion))?', '', t)
         if text != 'Nothing is running.':
+            if e.description:
+                e.description += '\n\u200b'   # an empty line above the farm (Mark, 12-31)
             e.add_field(name=cut(t, 250), value=cut(text, 1000), inline=False)
         if not on:
             if not e.description and not e.fields:   # nothing left for the lower one: Discord refuses it empty

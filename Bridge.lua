@@ -148,10 +148,11 @@ carry on by itself).
   v1.27.1  Bot: Update Addons also replaces addons too old to update themselves.
   v1.28.0  Domain Points (held, today) and the charges on Emporox's Ring in the status.
   v1.28.1  Bot: Emp Ring says No for a character without it.
+  v1.28.2  Escha Beads count up with every dragon. Bot: ITEMS lines up; the Domain Invasion farm in plain words.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.28.1'
+_addon.version = '1.28.2'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -912,6 +913,16 @@ function VR.dp_status(n)
     return {held = d.held, today = day(d.at) == day(os.time()) and d.today or 0, max = 100, reset = (day(os.time()) + 1) * 86400 - 32400}
 end
 windower.register_event('incoming text', function(text)
+    local got = text:match('^%W*You obtain ([%d,]+) escha beads')   -- v1.28.2: the beads of a dragon, at once
+    if got then
+        local n = me_name()
+        local t = n and VR.load(n)
+        if t and t.beads and not (VR.got == got and os.clock() - VR.got_at < 3) then
+            VR.got, VR.got_at = got, os.clock()
+            VR.keep(n, {beads = math.min(50000, t.beads + tonumber((got:gsub(',', ''))))})
+        end
+        return
+    end
     if not text:find('Domain Points Held', 1, true) then return end
     local n = me_name()
     local t = text:gsub(',', '')
