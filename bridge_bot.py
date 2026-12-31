@@ -86,6 +86,7 @@ BUTTONS = [
     {'label': 'Unstick', 'style': 'grey', 'show': 'unstick', 'row': 3},
     {'label': 'AA reload', 'style': 'grey', 'commands': ['lua r autoattack'], 'row': 4},
     {'label': 'Update Addons', 'style': 'grey', 'show': 'update', 'row': 4},
+    {'label': 'Clean up', 'style': 'grey', 'show': 'clean', 'row': 4},
     {'label': 'Shutdown', 'style': 'red', 'show': 'shutdown', 'row': 4},
 ]
 DEFAULTS = {
@@ -95,7 +96,7 @@ DEFAULTS = {
     'allowed_users': [],    # Discord user IDs that may press buttons, besides the bot's owner
     'owner_allowed': True,  # the bot's owner may press buttons / gets the alerts
     'alerts': True, 'alerts_off': [],   # kinds you don't want: start, item, idle, gone, back, dead, full, stop,
-                                          # visitant, tell, drop, stuck, ep, low, reraise, party, plate, gear, vorseal, beads
+                                          # visitant, tell, drop, stuck, ep, low, reraise, party, plate, gear, vorseal, menu
     'alerts_silent': ['start', 'item', 'back', 'low', 'plate'],   # these come without a sound
     'low': {'prism_powder': 12, 'silent_oil': 12, 'red_curry': 4},   # "low" alert: this many or fewer left
     'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
@@ -227,8 +228,8 @@ class Game:
         if self.items is None:
             self.items = {}
             try:
-                with open(os.path.join(self.data, '..', '..', '..', 'res', 'items.lua'), 'rb') as f:
-                    for m in re.finditer(r'\{id=(\d+),en="((?:[^"\\]|\\.)*)"(?:.*?enl="((?:[^"\\]|\\.)*)")?', f.read().decode('utf-8', 'replace')):
+                with open(os.path.join(self.data, '..', '..', '..', 'res', 'items.lua'), 'rb') as f:   # line by line: the whole text at once took 40 MB
+                    for m in filter(None, (re.search(r'\{id=(\d+),en="((?:[^"\\]|\\.)*)"(?:.*?enl="((?:[^"\\]|\\.)*)")?', l.decode('utf-8', 'replace')) for l in f)):
                         self.items[int(m.group(1))] = (m.group(2).replace('\\"', '"'), (m.group(3) or m.group(2)).replace('\\"', '"'))
             except OSError:
                 self.items = None
@@ -240,8 +241,8 @@ class Game:
         if self.kinds is None:
             try:
                 with open(os.path.join(self.data, '..', '..', '..', 'res', 'items.lua'), 'rb') as f:
-                    self.kinds = {int(m.group(1)): (m.group(2), int(m.group(3))) for m in re.finditer(
-                        r'\{id=(\d+),[^\n]*?category="(\w+)"[^\n]*?flags=(\d+)', f.read().decode('utf-8', 'replace'))}
+                    self.kinds = {int(m.group(1)): (sys.intern(m.group(2).decode()), int(m.group(3))) for m in (
+                        re.search(rb'\{id=(\d+),.*?category="(\w+)".*?flags=(\d+)', l) for l in f) if m}
             except OSError:
                 return {}
         return self.kinds
@@ -715,6 +716,28 @@ def farm_title(f):
     return 'Farming %s%s' % (many(f['item']), have)
 
 
+def next_ml(s):
+    x, r = s.get('exemplar') or {}, (s.get('rates') or {}).get('ep') or 0
+    left = (x.get('need') or 0) - (x.get('have') or 0)
+    if left <= 0 or not r:
+        return ''
+    m = int(left / r * 60)
+    return '⬆️ Next Master Level: **%s** EP to go, about %s' % (short(left), '%d h %02d min' % (m // 60, m % 60) if m >= 60 else '%d min' % max(1, m))
+
+
+def tomb_text(a):
+    out = []
+    if a.get('waiting'):
+        out.append('⏳ Waiting for **%s**' % a['waiting'])
+    if a.get('camp'):
+        out.append('📍 Camp at (%s)' % a['camp'])
+    elif a.get('note') and not a.get('waiting'):
+        out.append('💬 ' + first_up(a['note']))
+    if a.get('kills'):
+        out.append('⚔️ **{:,}** kills · **%s** EP this run'.format(a['kills']) % short(a.get('ep') or 0))
+    return out
+
+
 def status_block(s, f, on, now, full=False):
     """(title, text) of what the character is up to: 'Status: Farming Glavoid Shells (currently 16)'."""
     a = s.get('aa') or {}
@@ -726,7 +749,9 @@ def status_block(s, f, on, now, full=False):
         if a.get('beads') is not None:
             t += ' ({:,} beads)'.format(a['beads'])
             out.append('🐉 **%d** dragon%s · **%s** beads/hr' % (a.get('dragons', 0), '' if a.get('dragons') == 1 else 's', short(a.get('per_hour'))))
-        if a.get('note'):
+        if a.get('what') == 'tomb':
+            out += tomb_text(a)
+        elif a.get('note'):
             out.append('💬 ' + first_up(a['note']))
         if farming(a) == 'Domain Invasion' and dragon_totals(s):
             out.append(dragon_totals(s))
@@ -1139,16 +1164,34 @@ def di_new(d, old):
     return d['at'] - old['at'] > 300
 
 
+# minutes until the next dragon is up, from what was last heard: 1,800 dragons in Mark's December logs.
+# After a kill 14.4 (half of them 13 to 16), after "could appear" 12.1, after its monsters 2.1.
+DI_WAIT = {'dead': 14.4, 'warn': 12.1, 'adds': 2.1}
+
+
+def di_when(d, now):
+    at = int(d['at'] + DI_WAIT[d['stage']] * 60)
+    return 'due now' if now > at else 'up about <t:%d:R>' % at
+
+
+def di_next(d, now):
+    """While the farm runs: only when the next one is up."""
+    if not d or d['stage'] == 'boss' or now - d['at'] > 1400:
+        return ''
+    l = list(DRAGONS)
+    return '⏳ %s %s' % (l[(l.index(d['boss']) + (d['stage'] == 'dead')) % 3], di_when(d, now))
+
+
 def di_line(d, now):
     if not d or now - d['at'] > (10800 if d['stage'] == 'dead' else 1800):
         return ''
     if d['stage'] != 'dead':
-        return '🐲 DI: **%s** %s in %s (<t:%d:R>)' % (d['boss'], DI_SAYS[d['stage']], di_where(d), d['at'])
+        return '🐲 DI: **%s** %s in %s (%s)' % (d['boss'], DI_SAYS[d['stage']], di_where(d), di_when(d, now) if d['stage'] != 'boss' else '<t:%d:R>' % d['at'])
     t = '🐲 DI: %s killed <t:%d:R>' % (d['boss'], d['at'])
     if now - d['at'] < 1400:   # they take turns, 10 to 23 minutes apart
         l = list(DRAGONS)
         n = l[(l.index(d['boss']) + 1) % 3]
-        t += ' · next: **%s** in %s' % (n, DRAGONS[n])
+        t += '\n⏳ Next: **%s** in %s, %s' % (n, DRAGONS[n], di_when(d, now))
     return t
 
 
@@ -1608,7 +1651,7 @@ class Cutter:
     """Cuts a person out of a picture: the U2-Net p model (Apache 2.0), run on this PC."""
     URL = 'https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx'
     SHA = '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8'
-    run = None
+    run, used = None, 0
 
     @classmethod
     def there(cls):
@@ -1617,6 +1660,7 @@ class Cutter:
     @classmethod
     def ready(cls):
         """Installs what is missing, once. None, or why it can't."""
+        cls.used = time.time()
         if cls.run:
             return None
         try:
@@ -2194,10 +2238,13 @@ class Watcher:
             fl.update(zone=s.get('zone'), zoned=now)
         zoned = now - fl['zoned']
 
-        # Escha Beads: at 50,000 the game keeps no more, and a dragon gives about 1,000
-        have = (s.get('vorseals') or {}).get('beads')
-        if have is not None and (live and f.get('di') or a.get('what') == 'beads'):
-            once('beads', 'beads', have >= CAPS['beads'], "📿 **%s** has 50,000 Escha Beads, the most there can be. The ones from the next dragons are lost until you spend some, kupo!" % n)
+        # v1.34.0: "in an event" for 90 s in the middle of a farm: a menu that hangs (12-31, 02:06 and 02:10)
+        if s.get('status') != 'event':
+            fl['menu_at'] = None
+        else:
+            fl['menu_at'] = fl.get('menu_at') or now
+        once('menu', 'menu', farm and fl['menu_at'] and now - fl['menu_at'] >= 90,
+             '🪤 **%s** has been in a menu in %s for %d s, in the middle of a farm. Stuck, kupo?' % (n, zone, now - (fl['menu_at'] or now)))
 
         # a farm that says it runs, and nothing comes of it
         if farm:
@@ -2402,6 +2449,8 @@ def make_bot(cfg, game):
             d.insert(0, '🌙 Shutting down: %s' % s['shutdown'])
         if on and pace(s):
             d.append(pace(s))
+        if on and next_ml(s):
+            d.append(next_ml(s))
         e.description = '\n'.join(top + d).strip() or None
         t, text = status_block(s, f, on, now)
         # the top says what is being done; here only how it goes
@@ -2428,7 +2477,9 @@ def make_bot(cfg, game):
         if domain_line(s.get('domain'), now):
             low += '\n' + domain_line(s['domain'], now)
         di = di_line(marks['di'].get(s.get('world')), now)
-        if di and not (f and f['di'] and f['running']):   # the farm says it itself
+        if f and f['di'] and f['running']:   # the farm says the rest itself
+            di = di_next(marks['di'].get(s.get('world')), now)
+        if di:
             low += '\n' + di
         e.add_field(name='\u200b', value=low, inline=False)   # the empty name is the space above it
         return cards
@@ -2525,6 +2576,7 @@ def make_bot(cfg, game):
                 self.state.update(load_json(STATE, {}))
             except ValueError:
                 pass
+            self.friends_on = []
             self.watch, self.owners, self.shown = Watcher(cfg['alerts_off'], cfg['low']), set(), {}
             self.chan, self.said, self.next_cards, self.next_plates = None, None, 0, 0
             marks['mute'] = self.state.get('mute_until') or 0
@@ -2782,13 +2834,17 @@ def make_bot(cfg, game):
                 if keep and time.time() - at > keep:
                     del self.answers[uid]
                     await self.erase(it)
-            watch_pops(st, now, await asyncio.to_thread(game.item_names) or {})
+            # the names are only needed while something lies in the pool of a farm
+            need = any(s.get('pool') and s.get('aa_farm') and age(s, now) <= FRESH for s in st.values())
+            watch_pops(st, now, await asyncio.to_thread(game.item_names) if need else game.items or {})
+            if Cutter.run and now - Cutter.used > 600 and not self.camera.locked():   # the picture models: only while pictures are made
+                Cutter.run = Face.run = None
             await self.keep_books(st, now)
             await self.messages(st)
             self.maybe_portrait(st, now)
             if cfg['alerts']:
                 for text in self.watch.step(st, own, now):
-                    await self.alert(text, view=self.stock_up(text.who) if text.kind == 'low' else None, kind=text.kind)
+                    await self.alert(text, view=self.stock_up(text.who) if text.kind == 'low' else self.one_button(text.who, 'unstick') if text.kind == 'menu' else None, kind=text.kind)
             if now >= self.next_plates:
                 self.next_plates = now + 60
                 await self.sortie(now)
@@ -2912,7 +2968,10 @@ def make_bot(cfg, game):
                     await self.alert("🔷 **%s**'s Sortie plate is ready, at the Diaphanous Transposer, kupo!" % n, kind='plate')
 
         def stock_up(self, name):
-            i = next((i for i, b in enumerate(buttons) if b.get('farm') == 'stockup'), None)
+            return self.one_button(name, 'stockup')
+
+        def one_button(self, name, what):
+            i = next((i for i, b in enumerate(buttons) if what in (b.get('farm'), b.get('show'))), None)
             if i is None:
                 return None
             v = discord.ui.View(timeout=None)
@@ -3042,6 +3101,7 @@ def make_bot(cfg, game):
             # v1.31.0 (Mark, 12-31 03:51): a row for each friend who is on. Home and Stock Up are the
             # buttons of the friend's own card: his PC's bot gets the press, and decides whether you may
             on = [c for c in sorted(newest_cards(cards).values(), key=lambda c: c['name']) if is_on(c, now) and c['pc'] and c['pc'] != PC]
+            self.friends_on = [c['name'] for c in on]
             for r, c in enumerate(on[:4]):
                 who = cfg['nicknames'].get(c['name'], c['name'])
                 for label, to in (('Home', 'bridge|%s|%s|b:home' % (c['pc'], c['name'])), ('Stock Up', 'bridge|%s|%s|b:stockup' % (c['pc'], c['name'])),
@@ -3052,7 +3112,96 @@ def make_bot(cfg, game):
             i = next((i for i, b in enumerate(buttons) if b.get('show') == 'friends'), None)
             if i is not None:
                 v.add_item(discord.ui.Button(label='Refresh', style=discord.ButtonStyle.secondary, custom_id=cid(ALL, 'b:' + keys[i]), row=min(4, len(on))))
+            for label, act in (('Invite all', 'invite'), ('Everyone home', 'home'), ('Everyone stock up', 'stock')) if on else ():
+                v.add_item(discord.ui.Button(label=label, row=min(4, len(on)), custom_id=cid(ALL, 'e:' + act),
+                                             style=discord.ButtonStyle.success if act == 'invite' else discord.ButtonStyle.primary))
             await it.edit_original_response(embed=e, view=v)
+
+        def me_on(self):
+            now, st = time.time(), game.statuses()
+            return next((n for n in own if n in st and age(st[n], now) <= FRESH), None)
+
+        async def everyone(self, it, what):
+            """v1.34.0: asks first; the Yes goes to every PC's bot at once (all_do)."""
+            names = [x for x in [self.me_on()] + self.friends_on if x]
+            v = discord.ui.View(timeout=None)
+            v.add_item(discord.ui.Button(label='Yes, everyone', style=discord.ButtonStyle.danger, custom_id='bridge|*|%s|e:%s' % (PC, what)))
+            await it.response.send_message('%s: %s. Whoever is farming stops that. OK?' % (
+                {'home': '🏠 Everyone warps home', 'stock': '🛒 Everyone goes shopping'}[what], ', '.join('**%s**' % x for x in names) or 'nobody is on'), view=v, ephemeral=True)
+
+        async def all_do(self, it, asker, what):
+            """Every PC's bot gets this press. Each does it for its own character when the presser may; only
+            the asker's PC answers, because Discord takes one answer."""
+            cmd, n, may = {'home': 'aa warp', 'stock': 'aa buy stockup'}.get(what), self.me_on(), self.allowed(it.user.id)
+            if cmd and n and may and not self.updating:
+                s = game.statuses()[n]
+                f, a = farm_info(s, time.time()), s.get('aa') or {}
+                busy = a.get('mode') == 'farm' or bool(f and f['running'] and f['age'] < 90)
+                log.info('%s (%s) -> everyone, here %s: %s', it.user, it.user.id, n, cmd)
+                self.watch.quiet[n] = time.time() + QUIET
+                game.send(n, ([self.stop_farm(a), 'wait 3'] if busy else []) + [cmd])
+            if asker == PC:
+                others = ', '.join('**%s**' % x for x in self.friends_on)
+                await it.response.send_message(("You're not on this PC's list." if not may else '✅ Sent to **%s**' % n if n else 'Nobody of yours is on here') + (
+                    '. Asked the PCs of %s too; they do it if you are on their list and they have Bridge 1.34 or newer.' % others if others else '.'), ephemeral=True)
+
+        async def invite_all(self, it):
+            """One after the other: AutoAttack does one invite at a time and waits until it is accepted."""
+            me = self.me_on()
+            if not me:
+                await it.response.send_message('Nobody of yours is on here, kupo.', ephemeral=True)
+                return
+            await it.response.defer(ephemeral=True, thinking=True)
+            party = lambda: {p.get('name') for p in (game.statuses().get(me) or {}).get('party') or []}
+            done = {}
+            for n in self.friends_on[:5]:
+                if n in party():
+                    done[n] = 'already in the party'
+                    continue
+                done[n] = 'inviting…'
+                await it.edit_original_response(content='\n'.join('**%s**: %s' % x for x in done.items()))
+                pos, end = game.out_size(me), time.time() + 100
+                log.info('%s (%s) -> %s: aa invite %s', it.user, it.user.id, me, n)
+                game.send(me, ['aa invite ' + n])
+                done[n] = 'has not joined after 100 s'
+                while time.time() < end:
+                    await asyncio.sleep(2)
+                    if n in party():
+                        done[n] = '✅ joined'
+                        break
+                    why = next((l for l in game.out_since(me, pos) if 'invite cancelled' in l or 'is busy' in l), None)
+                    if why:
+                        done[n] = '⚠️ ' + (answer([why]) or ('',))[0][:200]
+                        break
+                await it.edit_original_response(content='\n'.join('**%s**: %s' % x for x in done.items()))
+                if done[n].startswith('has not'):   # AutoAttack still waits for this one
+                    break
+
+        async def clean(self, it, do=None):
+            """v1.34.0: what piles up in the Windower folder, oldest first out: into the Recycle Bin."""
+            if not (it.user.id in self.targets() or cfg['owner_allowed'] and it.user.id in self.owners):
+                await it.response.send_message("Only this PC's player can do that, kupo.", ephemeral=True)
+                return
+            if do:
+                await it.response.edit_message(content='🧹 Moving them to the Recycle Bin…', embed=None, view=None)
+            else:
+                await it.response.defer(ephemeral=True, thinking=True)
+            root, said = os.path.normpath(os.path.join(game.data, '..', '..', '..')), ''
+            if do:
+                g = next((g for g in await asyncio.to_thread(clean_groups, root, time.time()) if g['key'] == do), None)
+                if g:
+                    log.info('%s (%s) cleans up: %s, %d', it.user, it.user.id, g['name'], len(g['paths']))
+                    left = await asyncio.to_thread(recycle, g['paths'])
+                    said = '✅ %s: %d moved to the Recycle Bin.' % (g['name'], len(g['paths']) - left) + (' %d could not be moved.' % left if left else '')
+            groups = await asyncio.to_thread(clean_groups, root, time.time())
+            v = discord.ui.View(timeout=None)
+            for g in groups:
+                if g['paths']:
+                    v.add_item(discord.ui.Button(label='%s (%s)' % (g['name'], size_text(g['size'])), style=discord.ButtonStyle.primary, custom_id=cid(ALL, 'c:' + g['key'])))
+            e = discord.Embed(title='Clean up %s' % PC, description=(said + '\n\n' if said else '') + '\n'.join('**%s** older than %d days: %s' % (
+                g['name'], g['days'], '%s, %s' % (format(len(g['paths']), ','), size_text(g['size'])) if g['paths'] else 'nothing') for g in groups))
+            e.set_footer(text='A button moves them to the Recycle Bin, so you can take them back until you empty it.')
+            await it.edit_original_response(content=None, embed=e, view=v)
 
         async def mute(self, it):
             now = time.time()
@@ -3110,6 +3259,12 @@ def make_bot(cfg, game):
             if it.type is not discord.InteractionType.component:
                 return
             p = str((it.data or {}).get('custom_id')).split('|')
+            if len(p) == 4 and p[:2] == ['bridge', '*'] and p[3].startswith('e:'):   # for every PC
+                try:
+                    await self.all_do(it, p[2], p[3][2:])
+                except discord.HTTPException as e:
+                    log.warning('everyone: %s', e)
+                return
             if len(p) != 4 or p[0] != 'bridge' or p[1] != PC:
                 return   # another PC's card
             name, act = p[2], p[3]
@@ -3127,6 +3282,12 @@ def make_bot(cfg, game):
                     await it.response.send_message("You're not on the list for %s. Its owner can add your user ID: `%d`" % (name, it.user.id), ephemeral=True)
                 elif re.fullmatch(r'i:[A-Za-z]{2,15}', act):   # from the Friends page: whoever is on here invites
                     await self.run_commands(it, to, ['aa invite ' + act[2:]])
+                elif act == 'e:invite':
+                    await self.invite_all(it)
+                elif act in ('e:home', 'e:stock'):
+                    await self.everyone(it, act[2:])
+                elif act.startswith('c:'):
+                    await self.clean(it, act[2:])
                 elif act.startswith('g:'):
                     await self.gear(it, name, act[2:])
                 elif re.fullmatch(r'p[1-4]', act):
@@ -3183,6 +3344,8 @@ def make_bot(cfg, game):
                         await self.vorseals(it, name)
                     elif b.get('show') == 'friends':
                         await self.friends(it)
+                    elif b.get('show') == 'clean':
+                        await self.clean(it)
                     elif b.get('show') == 'mute':
                         await self.mute(it)
                     elif b.get('show') == 'shutdown':
@@ -4282,6 +4445,49 @@ def make_bot(cfg, game):
                     return
 
     return Bot()
+
+
+def size_text(n):
+    return '%.1f GB' % (n / 1e9) if n >= 1e9 else '%d MB' % max(1, round(n / 1e6))
+
+
+def clean_groups(root, now):
+    """What can go, by kind: only by age, and only these places."""
+    out = []
+    for key, name, days, pat in (('aa', 'AutoAttack backups', 7, 'addons/autoattack/backups/*'), ('gh', 'GardenHelper packet logs', 7, 'addons/GardenHelper/data/event_packets*.log'),
+                                 ('logs', 'Chat logs', 60, 'logs/*.log'), ('shots', 'Screenshots', 60, 'screenshots/*')):
+        g = {'key': key, 'name': name, 'days': days, 'paths': [], 'size': 0}
+        for p in glob.glob(os.path.join(glob.escape(root), *pat.split('/'))):
+            try:
+                if os.path.islink(p) or now - os.path.getmtime(p) < days * 86400 or key != 'aa' and not os.path.isfile(p):
+                    continue
+                g['size'] += os.path.getsize(p) if os.path.isfile(p) else sum(os.path.getsize(os.path.join(d, f)) for d, _, l in os.walk(p) for f in l)
+                g['paths'].append(p)
+            except OSError:
+                pass
+        out.append(g)
+    return out
+
+
+def recycle(paths):
+    """Into the Windows Recycle Bin. How many are still there afterwards."""
+    if sys.platform != 'win32':
+        return len(paths)
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Op(ctypes.Structure):
+        _pack_ = 1 if ctypes.sizeof(ctypes.c_void_p) == 4 else 8
+        _fields_ = [('hwnd', w.HWND), ('func', w.UINT), ('src', ctypes.c_void_p), ('dst', ctypes.c_void_p), ('flags', w.WORD),
+                    ('aborted', w.BOOL), ('names', ctypes.c_void_p), ('title', w.LPCWSTR)]
+    for i in range(0, len(paths), 200):
+        src = ctypes.create_unicode_buffer('\0'.join(os.path.abspath(p) for p in paths[i:i + 200]) + '\0')   # and the one it adds itself
+        op = Op(None, 3, ctypes.addressof(src), None, 0x40 | 0x10 | 0x4 | 0x400)   # delete, but undoable; no questions, no windows
+        r = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+        if r:
+            log.warning('Recycle Bin: Windows says %d', r)
+            break
+    return sum(os.path.exists(p) for p in paths)
 
 
 def tidy_files(root, data, keep=5, most=300000, left=100000):

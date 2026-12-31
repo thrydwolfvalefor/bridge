@@ -159,10 +159,13 @@ carry on by itself).
   v1.33.0  Less work every 5 s (all bags are gone through twice a minute, not each time); the Escha packet
            recorder is gone, its job is done. Bot: tidies old copies and logs when it starts, says when Escha
            Beads are full.
+  v1.34.0  The status says how far the next Master Level is, and for the Tomb farm the camp, who is waited
+           for and what this run gave. Bot: party buttons on the Friends page, a countdown to the next
+           Domain Invasion dragon, a hung menu alert, Clean up.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.33.0'
+_addon.version = '1.34.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -557,7 +560,7 @@ local function aa_heard(s)
     if not (s:find('[AA]', 1, true) or s:find('[AutoAttack]', 1, true)) then return end
     -- v1.30.0: aa farm tomb: the party's aa fight and aa stop between two camps belong to it
     if s:find(': farm tomb -- you lead', 1, true) or s:find(': farm tomb is running (', 1, true) then
-        if not (B.aa and B.aa.what == 'tomb') then B.aa = {mode = 'farm', what = 'tomb', since = os.time()} end
+        if not (B.aa and B.aa.what == 'tomb') then B.aa = {mode = 'farm', what = 'tomb', since = os.time(), k0 = TOT.kills, e0 = TOT.ep} end
         return
     end
     if B.aa and B.aa.what == 'tomb' then
@@ -567,6 +570,13 @@ local function aa_heard(s)
         local note = s:match('^%W*%[AA%]%s*' .. (me_name() or '') .. ': (.+)$')   -- its own lines, not a party member's
         if note and not note:match('^lean:') and not note:match('^farm ') and not note:find('stopped', 1, true) then
             B.aa.note = note:gsub(' %(aa farm tomb join.*', ''):sub(1, 160)
+            -- v1.34.0
+            local x, y = note:match('^camp at %((%-?%d+), (%-?%d+)%) is free')
+            if not x then x, y = note:match('^already at a camp %((%-?%d+), (%-?%d+)%)') end
+            local w = note:match('^waiting for (.-) to get down')
+            if x then B.aa.camp, B.aa.waiting = x .. ', ' .. y, nil
+            elseif w then B.aa.waiting = w
+            elseif note:find('the next one', 1, true) or note:find('the next camp', 1, true) or note:find('^no open camp') or note:find('^looking for a camp') then B.aa.camp = nil end
             return
         end
         if s:find('PARTY: ', 1, true) or s:find('Auto-attack loop starting', 1, true) or s:find('IGHT mode off', 1, true)
@@ -1325,6 +1335,13 @@ local function build_status()
     S.party = party
     local okm, cs = pcall(windower.packets.last_incoming, 0x061)   -- v1.7.0: character stats, 0x65 = master level
     if okm and type(cs) == 'string' and #cs >= 0x66 then S.ml = cs:byte(0x66) end
+    -- v1.34.0: how far the next Master Level is: from that packet, and what came in since it
+    if okm and type(cs) == 'string' and #cs >= 0x70 then
+        local have, need = u32(cs, 0x68), u32(cs, 0x6C)
+        if M.ep_have ~= have or M.ep_need ~= need then M.ep_have, M.ep_need, M.ep_at = have, need, TOT.ep end
+        if need > 0 then S.exemplar = {have = math.min(need, have + TOT.ep - M.ep_at), need = need} end
+    end
+    if B.aa and B.aa.what == 'tomb' then B.aa.kills, B.aa.ep = TOT.kills - B.aa.k0, TOT.ep - B.aa.e0 end
     S.mog_house = info.mog_house or nil
     S.shutdown, S.shutdown_failed = Z.step, Z.failed
     S.addons = U.status()
@@ -1361,6 +1378,7 @@ end
 windower.register_event('logout', function()
     PTS.ep, PTS.cp, PTS.xp, D.b, D.fight, B.aa = {}, {}, {}, {}, false, nil
     TOT = {sid = os.time(), kills = 0, ep = 0, cp = 0, xp = 0, deaths = 0}
+    M.ep_have = nil
     HIT, D.dead, GEAR, M.at = {}, nil, {}, {}
     V.timer, V.ends, V.disk, V.look = nil, nil, nil, nil
     D.idle = os.time()

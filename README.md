@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.33.0**
+Current version: **1.34.0**
 
 ## Install
 
@@ -74,7 +74,7 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons, a row for each category: fighting (Farm Tomb, Farm DI, Restart farm, AA fight, AA stop), the character (Home, Inventory, Gear, Stock Up, Vorseals, Friends), garden and mules (GH full, ML smart, ML login), and Bridge and the PC (Command…, Screenshot, New portrait, Mute 1 hour, Unstick, AA reload, Update Addons and Shutdown). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons, a row for each category: fighting (Farm Tomb, Farm DI, Restart farm, AA fight, AA stop), the character (Home, Inventory, Gear, Stock Up, Vorseals, Friends), garden and mules (GH full, ML smart, ML login), and Bridge and the PC (Command…, Screenshot, New portrait, Mute 1 hour, Unstick, AA reload, Update Addons, Clean up and Shutdown). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
 **Farm Tomb** starts AutoAttack's Master Level farm in King Ranperre's Tomb (`aa farm tomb`, AutoAttack 9.61 or newer). Press it on the party leader's card: the whole party stocks up, goes to the bats, gets the Level Sync and fights.
 
@@ -90,7 +90,9 @@ The status file holds:
 
 **Vorseals** shows your silt, Escha kills and dragon totals, which tiers can be bought and how far the next ones are. Bridge reads them without opening a menu when you stand still next to Affi, Dremi or Shiftrix and the Register of Deeds (once per visit; not while you have one of them targeted, and never while AutoAttack farms or fights). **Unstick** closes a menu the character hangs in (`aa nav unstick`). The menu under it shows what unlocks more of each: the missions, quests, titles and NMs still to do, from FindAll's quest log, the book and BG Wiki's list (`vorseals.py`).
 
-**Friends** shows everyone whose PC runs Bridge and this bot on the server: job, place, what they are doing, farm progress, EP/hr, or since when they are offline. It reads the cards the PCs post, only in channels that whoever presses it can see too. Under the list, each friend who is online has **Home**, **Stock Up** and **Invite**. Home and Stock Up go to the friend's PC, whose own list of allowed users decides; Invite makes your character here invite the friend (`aa invite <name>`).
+**Friends** shows everyone whose PC runs Bridge and this bot on the server: job, place, what they are doing, farm progress, EP/hr, or since when they are offline. It reads the cards the PCs post, only in channels that whoever presses it can see too. Under the list, each friend who is online has **Home**, **Stock Up** and **Invite**. Home and Stock Up go to the friend's PC, whose own list of allowed users decides; Invite makes your character here invite the friend (`aa invite <name>`). Under them, **Invite all**, **Everyone home** and **Everyone stock up**; the last two ask first and need Bridge 1.34 on the friends' PCs.
+
+**Clean up** shows what has piled up in the Windower folder (AutoAttack backups and GardenHelper packet logs older than 7 days, chat logs and screenshots older than 60) and moves it to the Recycle Bin, a button for each kind.
 
 **Inventory** lists everything in the main inventory and the treasure pool: what GardenHelper does with it now, and what Claude advises, with the reason. Choose what to show, pick items, then **Save…**, **Sell**, **Drop**, **Drop when full** (only while farming with 5 or fewer free slots; otherwise its rule stays) or **Send…** (mailed as soon as there is 1; the other button takes any name and number). **Save…** also asks for the bag (`store_bag`) and whether to pull the item out of your other bags (`PullFromBags`); GardenHelper moves things at its `gh org` step, at the end of `gh full`, or at once with **Save and put away now**. **Claude's advice** does what is advised for each picked item. **Undo** takes the last change back, but not items that are gone. It asks again before dropping gear, Rare/Ex items or anything worth keeping. The rules go into GardenHelper's item table, which counts for all your characters; a copy of each day's first state is in `data/item_table_backups/`. The advice comes from `item_notes.txt`, which Claude worked out from NPC prices, recipes (both from the LandSandBoat project, so about right) and NM pop items; it doesn't know auction prices.
 
@@ -166,7 +168,7 @@ In `data/bot_config.json` (restart the bot after a change):
 | `allowed_users` | User IDs that may press the buttons, besides the bot's owner. |
 | `owner_allowed` | `false`: the bot's owner can't press buttons and gets no alerts here. |
 | `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |
-| `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. The kinds: start, item, idle, gone, back, dead, full, stop, visitant, tell, drop, beads (Escha Beads are at 50,000 while Farm DI runs, so more are lost), stuck (a farm where nothing dies and no step gets done for 15 minutes; 45 for dragons), ep (EP/hr well under what the camp gave before), low (supplies), reraise (it was on and isn't any more), party (a player in the party is down, left or disconnected), gear (a set piece got into a bag it can't be put on from), vorseal (a new vorseal tier can be bought), plate (a new Sortie plate is ready, or Ruspix's plate is full). |
+| `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. The kinds: start, item, idle, gone, back, dead, full, stop, visitant, tell, drop, menu (in a menu for 90 seconds in the middle of a farm; the message has an Unstick button), stuck (a farm where nothing dies and no step gets done for 15 minutes; 45 for dragons), ep (EP/hr well under what the camp gave before), low (supplies), reraise (it was on and isn't any more), party (a player in the party is down, left or disconnected), gear (a set piece got into a bag it can't be put on from), vorseal (a new vorseal tier can be bought), plate (a new Sortie plate is ready, or Ruspix's plate is full). |
 | `alerts_silent` | Kinds that come without a sound: `["start", "item", "back", "low", "plate"]`. **Mute 1 hour** turns all of this PC's alerts off for an hour; press it again to end that. |
 | `low` | When supplies count as low: `{"prism_powder": 12, "silent_oil": 12, "red_curry": 4}`. `reraise3` and `instant_warp` work too. |
 | `summary` | When to send the morning summary, by this PC's clock (`"08:00"`; `""` for none). It covers the last 12 hours: kills, EP, CP, dragons, farmed items and deaths, with a graph of EP/hr and DPS. |
