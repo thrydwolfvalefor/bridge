@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.21.0**
+Current version: **1.22.0**
 
 ## Install
 
@@ -83,7 +83,7 @@ The status file holds:
 
 **Shutdown** asks once, then the game does it by itself, with or without Discord: it finishes the fight at hand (3 minutes at most) and stops AutoAttack, warps out, goes to the Mog Garden, waits until everything has loaded, and closes the game with `/shutdown` (sent again every few seconds while the game refuses it). If the garden can't be reached, it closes in a town; out in the field it gives up and you get an alert. Pressing it again offers to cancel. In game: `//bridge shutdown` and `//bridge shutdown cancel`. It needs AutoAttack for the trips.
 
-**Gear** shows what you have on, and what you last had on for TP, weapon skills and idle. The review compares your bags with the character's GearSwap files (`GearSwap/data/<Name>_<JOB>.lua`), for any job in the menu: **To move** (set pieces in a satchel, sack, case, safe or on a storage slip), **Missing** (named in a set, but you don't have them), **Not needed** (no set and no addon names them, and no other job you have leveled wears them), **Upgrades** (the same piece exists with a higher +) and **Wardrobe space**. **Fix it** puts what is in reach into a wardrobe, **Clear inventory** does that with set pieces in your inventory. Nothing is ever dropped or sold from here. When a set piece ends up in the wrong bag, you get an alert with a Fix it button.
+**Gear** shows what you have on, and what you last had on for TP, weapon skills and idle. The review compares your bags with the character's GearSwap files (`GearSwap/data/<Name>_<JOB>.lua`), for any job in the menu: **To move** (set pieces in a satchel, sack, case, safe or on a storage slip), **Missing** (named in a set, but you don't have them), **Not needed** (no set and no addon names them, and no other job you have leveled wears them), **Upgrades** (the same piece exists with a higher +) and **Wardrobe space**. Weapons are listed apart, because GearSwap files rarely name them. **Farm next** is a hand-written list per character and job (`farm_next.json`) of what to get next, where and why; it counts what you have of the gil, currencies (from FindAll's `//find cur`) and items it takes, and ticks off what you own by now. **Fix it** puts what is in reach into a wardrobe, **Clear inventory** does that with set pieces in your inventory. Nothing is ever dropped or sold from here. When a set piece ends up in the wrong bag, you get an alert with a Fix it button.
 
 **Friends** shows everyone whose PC runs Bridge and this bot on the server: job, place, what they are doing, farm progress, EP/hr, or since when they are offline. It reads the cards the PCs post, only in channels that whoever presses it can see too.
 

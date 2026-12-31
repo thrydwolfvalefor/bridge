@@ -1,0 +1,29 @@
+{
+ "Shadowhammer": {
+  "WAR": {
+   "at": "2026-12-30",
+   "list": [
+    {"get": "Ioskeha Belt +1", "how": "Buy it. Median 8.2M on FFXIAH; check the price on your server.", "why": "Double Attack +9 and Accuracy +17 in your TP set. Your other TP pieces already reach the 25% Haste cap, so the Haste on Sailfi Belt +1 is wasted there.", "need": [["gil", "Gil", 8200000]]},
+    {"get": "Chaac Belt", "how": "250,000 Plasm, Forri-Porri in Western Adoulin.", "why": "Your TH set already names it. It is +1 Treasure Hunter on every NM.", "need": [["cur", "Mweya Plasm Corpuscles", 250000]]},
+    {"get": "Boii Mufflers +3", "how": "Sortie, then Ruspix in Leafallia (H-8).", "why": "Weapon skill damage +8 becomes +12, in Upheaval, Fell Cleave and Steel Cyclone.", "need": [["cur", "Gallimaufry", 70000], ["item", "Ra'Kaz. Starstone", 1]]},
+    {"get": "Boii Cuisses +3", "how": "Sortie, then Ruspix.", "why": "Damage limit +7 becomes +10, plus TP Bonus +100. In your TP set, Upheaval, Fell Cleave and King's Justice.", "need": [["cur", "Gallimaufry", 70000], ["item", "Ra'Kaz. Starstone", 1]]},
+    {"get": "Boii Mask +3", "how": "Sortie, then Ruspix.", "why": "Double Attack, crit rate and damage taken each 1 better, Attack +10. In your TP, DT and idle sets.", "need": [["cur", "Gallimaufry", 70000], ["item", "Ra'Kaz. Starstone", 1]]},
+    {"get": "Niqmaddu Ring", "how": "Omen, the boss Fu. Low drop rate.", "why": "STR, DEX and VIT +10 and Quadruple Attack +3. It is in BG Wiki's Upheaval, Ukko's Fury and King's Justice sets."},
+    {"get": "Utu Grip", "how": "Omen, the boss Kin. Low drop rate.", "why": "Accuracy and Attack +30. Your grip now gives Attack +10 to 15."},
+    {"get": "Sakpata's Plate", "how": "Odyssey (Sheol Gaol).", "why": "Double Attack +8, damage limit +8 and damage taken -10, magic included. A long project: you are only starting on Segments."}
+   ]
+  },
+  "THF": {
+   "at": "2026-12-30",
+   "list": [
+    {"get": "Trial 1093 (Twashtar)", "id": 19457, "how": "Glavoid in Abyssea - Tahrongi, then the Magian Moogle.", "why": "The trial is on your Kartika. Twashtar is BG Wiki's main hand for Rudra's Storm. More trials follow this one.", "need": [["item", "Glavoid Shell", 50]]},
+    {"get": "Skulker's Vest +3", "how": "Sortie, then Ruspix in Leafallia (H-8).", "why": "Weapon skill damage +8 becomes +12, in Rudra's Storm, Shark Bite, Savage Blade and Aeolian Edge. It shares its Gallimaufry with your WAR pieces.", "need": [["cur", "Gallimaufry", 70000], ["item", "Ra'Kaz. Starstone", 1]]},
+    {"get": "Plun. Culottes +4", "how": "Dynamis - Divergence, step by step from your +1.", "why": "Weapon skill damage +9 and Attack +74 for Rudra's Storm and Shark Bite. The +2 gives only +3 and the +3 gives +6, so it pays off at the end."},
+    {"get": "Plun. Poulaines +4", "how": "Dynamis - Divergence, step by step from your +1.", "why": "Triple Attack +3 becomes +5 and its damage +7 becomes +11, plus Attack +71. In your TP set."},
+    {"get": "Skulker's Bonnet +3", "how": "Sortie, then Ruspix.", "why": "Triple Attack +5 becomes +6, damage limit +7 becomes +10. In your TP set.", "need": [["cur", "Gallimaufry", 70000], ["item", "Ra'Kaz. Starstone", 1]]},
+    {"get": "Ilabrat Ring", "how": "Omen, the boss Kin. The same boss drops Utu Grip for your WAR.", "why": "DEX and AGI +10, Attack +25 and Store TP +5. BG Wiki uses it for Shark Bite."},
+    {"get": "Gleti's Gauntlets", "how": "Odyssey (Sheol Gaol).", "why": "Damage limit +7 and crit rate +6, in most of BG Wiki's dagger sets. A long project."}
+   ]
+  }
+ }
+}

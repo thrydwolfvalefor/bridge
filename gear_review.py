@@ -15,6 +15,7 @@ LABEL = {'inventory': 'Inventory', 'satchel': 'Satchel', 'sack': 'Sack', 'case':
          'locker': 'Locker', 'wardrobe': 'Wardrobe 1', **{'wardrobe%d' % i: 'Wardrobe %d' % i for i in range(2, 9)}}
 JOBS = ('WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN')
 RARE, EX = 0x8000, 0x4000
+HERE = os.path.dirname(os.path.abspath(__file__))
 # what other addons put on by name is not "unused"
 OTHERS = {'autoattack': ('autoattack.lua', 'aa_party.lua', 'nav.lua', 'aa_config.lua', 'aa_config_defaults.lua'), 'GardenHelper': ('GardenHelper.lua',),
           'MuleLogger': ('MuleLogger.lua',), 'ChocoDigger': ('ChocoDigger.lua',), 'craft': ('craft.lua',), 'Synergy': ('Synergy.lua',)}
@@ -171,7 +172,7 @@ class Review:
             return None, 'No bags of %s yet. They come about a minute after login, with Bridge v1.21 or newer in the game.' % name
         file, have = b
         sets, log, others = self.sets(name), self.log(name), self.other_addons()
-        r = {'at': file.get('at', 0), 'jobs': {}, 'bags': file['bags'], 'levels': file.get('jobs') or {}, 'unused': [], 'maybe': [], 'tools': 0}
+        r = {'at': file.get('at', 0), 'jobs': {}, 'bags': file['bags'], 'levels': file.get('jobs') or {}, 'unused': [], 'maybe': [], 'weapons': [], 'tools': 0}
         used_ids = set()
         for job, used in sets.items():
             j = r['jobs'][job] = {'move': [], 'stow': [], 'missing': [], 'upgrade': []}
@@ -212,11 +213,52 @@ class Review:
             e = {'id': i, 'name': x['name'], 'bags': sorted(where), 'n': sum(where.values()), 'rare': bool(x['flags'] & (RARE | EX)), 'slip': self.slips.get(i),
                  'aug': any(l['aug'] for l in log.get(i, ())), 'top': top if len(x['jobs']) == 1 else None}
             e['for'] = sorted(k for k in x['jobs'] - set(sets) if int(r['levels'].get(k) or 0) >= max(1, x['level']))
-            (r['maybe'] if e['for'] else r['unused']).append(e)
-        for l in (r['unused'], r['maybe']):
+            # GearSwap files hardly ever name the weapon in your hand, and it can be a trial weapon
+            (r['weapons'] if x['slots'] & 7 else r['maybe'] if e['for'] else r['unused']).append(e)
+        for l in (r['unused'], r['maybe'], r['weapons']):
             l.sort(key=lambda e: (e['bags'][0] not in CAN, e['bags'][0], e['name']))
         r['slipped'] = len(slipped)
         return r, None
+
+    def next(self, name, job):
+        """What to farm next (farm_next.json, written by hand): (date, [open], [names you have by now]).
+        Each open one gets 'have': [(label, how many you have, how many it takes)]."""
+        plan = (self.cached(os.path.join(HERE, 'farm_next.json'), lambda p: json.loads(read(p) or '{}')) or {}).get(name, {}).get(job)
+        if not plan or not self.load() or not self.bags(name):
+            return None
+        file, have = self.bags(name)
+        count = {}
+        for b in file['bags'].values():
+            for x in str(b.get('items') or '').split(','):
+                i, _, n = x.partition(':')
+                if i.isdigit():
+                    count[int(i)] = count.get(int(i), 0) + int(n or 1)
+        cur = self.cached(os.path.join(self.addons, 'findAll', 'currlog', name + '.lua'),
+                          lambda p: {k: int(v) for k, v in re.findall(r'\["([^"]+)"\] = (\d+)', read(p) or '')}) or {}
+        try:
+            cur = dict(cur, Gil=json.loads(read(os.path.join(self.data, 'status', name + '.json')) or '{}').get('gil') or 0)
+        except ValueError:
+            pass
+        todo, done = [], []
+        for x in plan['list']:
+            ids = {x['id']} if x.get('id') else self.names.get(x['get'].lower(), set())
+            if any(i in have for i in ids) or any(self.log(name).get(i) for i in ids):
+                done.append(x['get'])
+                continue
+            got = []
+            for kind, key, n in x.get('need', ()):
+                v = count.get(self.item_id(key), 0) if kind == 'item' else cur.get(key)
+                if v is not None:
+                    got.append((key, v, n))
+            todo.append(dict(x, have=got))
+        return plan['at'], todo, done
+
+    def item_id(self, en):
+        ids = self.cache.setdefault('ids', {})
+        if en not in ids:
+            m = re.search(r'\[(\d+)\] = \{id=\d+,en="%s"' % re.escape(en), read(os.path.join(self.addons, '..', 'res', 'items.lua')) or '')
+            ids[en] = int(m.group(1)) if m else 0
+        return ids[en]
 
     def in_reach(self, name):
         """For the alert: (set pieces that can be worn, those that can't: id -> bag)."""

@@ -135,10 +135,11 @@ AutoAttack only when it doesn't answer or its file is newer than what runs.
 v1.21.0 (Mark, 12-30 21:31): the gear review: the bags in data/bags_<name>.json, //bridge gear move <ids>.
 After an update what ran before goes on: a farm of any kind, aa fight / pull / assist (when AA didn't
 carry on by itself).
+  v1.22.0  Bot: Farm next on the Gear page (farm_next.json); weapons apart from the gear no set uses.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.21.0'
+_addon.version = '1.22.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

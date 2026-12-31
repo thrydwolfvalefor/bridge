@@ -3138,6 +3138,7 @@ def make_bot(cfg, game):
                 for k, label in (('over', 'Review'), ('move', 'To move (%d)' % len(x.get('move', ()))), ('missing', 'Missing (%d)' % len(x.get('missing', ()))),
                                  ('unused', 'Not needed (%d)' % len(r['unused'])), ('upgrade', 'Upgrades')):
                     button(label, '%s:%s' % (k, job), 2, k == view, not r['jobs'])
+                button('Farm next', 'next:' + job, 3, view == 'next')
                 button('Wardrobe space', 'space:' + job, 3, view == 'space')
                 if view in ('over', 'move') and any(not y['house'] for y in x.get('move', ())):
                     button('Fix it', 'fix:' + job, 3, style='success')
@@ -3166,7 +3167,7 @@ def make_bot(cfg, game):
 
         def gear_view(self, name, view, job, page, r, why):
             """(embed, pages, page) of one page of the review."""
-            title = {'over': 'gear review', 'move': 'gear to move', 'missing': 'missing gear', 'unused': 'gear no set uses', 'upgrade': 'upgrades', 'space': 'wardrobe space'}.get(view, 'gear')
+            title = {'over': 'gear review', 'move': 'gear to move', 'missing': 'missing gear', 'unused': 'gear no set uses', 'upgrade': 'upgrades', 'next': 'what to farm next', 'space': 'wardrobe space'}.get(view, 'gear')
             full = {'unused': True, 'space': True}.get(view)
             e = discord.Embed(title='%s: %s' % (name if full else '%s %s' % (name, JOBS.get(job, job)), title), colour=0x5865F2)
             if not r or not r['jobs'] and view != 'space':
@@ -3202,6 +3203,18 @@ def make_bot(cfg, game):
                 l = sorted(x['upgrade'], key=lambda y: (not y['used'], -y['top'], y['name']))
                 rows = [('⬆️ **%s** can go to +%d%s' if y['now'] or y['top'] > 1 else '🛒 **%s**: a +%d of it exists, as an item of its own%s') % (y['name'], y['top'], '' if y['used'] else ' · not in a set') for y in l]
                 head = 'The same piece exists with a higher +. The ones your sets use come first. What the step costs and where isn\'t in here.' if rows else 'Nothing with a higher + than you have, kupo.'
+            elif view == 'next':
+                plan = gears.next(name, job)
+                if not plan:
+                    e.description = 'There is no list for this job yet, kupo.'
+                    return e, 1, 0
+                at, todo, done = plan
+                for n, y in enumerate(todo, 1):
+                    got = y['have']
+                    rows.append('%s**%d. %s**%s\n%s\n-# %s%s' % (
+                        '\n' if n > 1 else '', n, y['get'], ' ✅ you can get it now' if got and all(a >= b for _, a, b in got) else '', y['how'], y['why'],
+                        ''.join('\n%s %s: **%s** of %s' % ('✅' if a >= b else '▫️', k, format(a, ','), format(b, ',')) for k, a, b in got)))
+                head = 'Best first, for the sets you use. Written %s.%s' % (time.strftime('%b %d', time.strptime(at, '%Y-%m-%d')), '\n✅ Done: ' + ', '.join(done) if done else '')
             elif view == 'unused':
                 def bag(y):
                     return ', '.join(gear_review.LABEL.get(b, b) for b in y['bags'])
@@ -3212,6 +3225,8 @@ def make_bot(cfg, game):
                 rows = ['▫️ **%s** · %s · %s' % (y['name'], bag(y), hint(y)) for y in r['unused']]
                 if r['maybe']:
                     rows += ['', '**For jobs without a GearSwap file** (can\'t be judged, keep):'] + ['▫️ %s · %s · %s' % (y['name'], bag(y), '/'.join(y['for'][:4]) + ('…' if len(y['for']) > 4 else '')) for y in r['maybe']]
+                if r['weapons']:
+                    rows += ['', '**Weapons** (your GearSwap files leave most of them alone, and trial weapons look unused too, so judge for yourself):'] + ['▫️ %s · %s' % (y['name'], bag(y)) for y in r['weapons']]
                 head = 'None of your GearSwap files (%s) or addons name these, and no other job you have leveled wears them.%s' % (', '.join(r['jobs']), '\n-# Not listed: %d level 1 pieces (costumes, crafting, gathering).' % r['tools'] if r['tools'] else '')
             elif view == 'space':
                 free = 0
