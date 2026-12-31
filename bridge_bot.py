@@ -1108,7 +1108,7 @@ def domain_line(d, now):
     today, most = d.get('today') or 0, d.get('max') or 100
     if d.get('reset') and now >= d['reset']:   # the character went offline before the reset
         today = 0
-    return '🎖️ Domain Points: %s · %s' % (format(d['held'], ','), '%d today (max)' % today if today >= most else '%d of %d today' % (today, most))
+    return '🎖️ Domain Points: %s (today: %d/%d)' % (format(d['held'], ','), today, most)   # no dot between: "980 · 0" reads as one number
 
 
 def vorseal_text(v, dragons=()):

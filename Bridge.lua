@@ -149,10 +149,11 @@ carry on by itself).
   v1.28.0  Domain Points (held, today) and the charges on Emporox's Ring in the status.
   v1.28.1  Bot: Emp Ring says No for a character without it.
   v1.28.2  Escha Beads count up with every dragon. Bot: ITEMS lines up; the Domain Invasion farm in plain words.
+  v1.28.3  Bot: Domain Points: 980 (today: 0/100).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.28.2'
+_addon.version = '1.28.3'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
