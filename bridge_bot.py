@@ -36,6 +36,7 @@ PC = re.sub(r'[^A-Za-z0-9-]', '', platform.node())[:24] or 'pc'
 STATE = os.path.join(DATA, 'bot_state_%s.json' % PC)
 
 FRESH = 30          # s: a status file older than this = the character is offline
+BAG_PAGE = 25   # items on a page of Inventory: as many as Discord's menu takes
 CLOSING = 'closing the game'   # Bridge's last step of a shutdown
 ALL = 'all'         # Bridge's inbox for whoever is logged in on this PC
 OFFLINE_ALERT = 180  # s without a status before the offline alert
@@ -2961,9 +2962,9 @@ def make_bot(cfg, game):
             by = k['show']
             l = [x for x in k['items'] if by == 'all' or by == 'new' and not x['now'] or by == 'other' and x['rec'] not in ('', x['now'], x['action'])
                  or by == 'is:' + (x['action'] or 'none') or by == 'is:full' and x['full'] or by == 'kind:' + x['kind']]
-            pages = max(1, -(-len(l) // 20))
+            pages = max(1, -(-len(l) // BAG_PAGE))
             k['page'] = max(0, min(k['page'], pages - 1))
-            return l, l[k['page'] * 20:k['page'] * 20 + 20], pages
+            return l, l[k['page'] * BAG_PAGE:(k['page'] + 1) * BAG_PAGE], pages
 
         def bag_view(self, name, k):
             v = discord.ui.View(timeout=None)
@@ -3018,14 +3019,23 @@ def make_bot(cfg, game):
                 e = discord.Embed(title='Sure?', colour=0xD83C3E, description=cut('\n'.join('**%s**: %s' % (x['name'], x['why']) for x in bad), 3500)
                                   + ('\n\nDropped things are gone for good.' if a != 'sell' else ''))
                 return {'embed': e, 'view': v}
-            lines = []
-            for x in part:
+            note = cut(k['note'], 1200) + '\n\n' if k['note'] else ''
+            first = k['page'] * BAG_PAGE
+            if pages > 1:
+                note += '**Items %d to %d of %d** (page %d of %d)\n' % (first + 1, first + len(part), len(shown), k['page'] + 1, pages)
+
+            def line(x, most):
                 where = ' + '.join(y for y in ('x%d' % x['n'] if x['n'] else '', '%d in the pool' % x['pool'] if x['pool'] else '') if y)
                 icon, word = RULES[x['rec']]
                 same = x['rec'] in (x['now'], x['action'])
-                lines.append('%s**%s** %s · %s · %s' % ('✅ ' if x['id'] in k['picked'] else '', x['name'], where, now(x),
-                                                       '👍' if same and x['rec'] else '%s %s%s' % (icon, word + ': ' if x['rec'] else '', x['why'])))
-            e = discord.Embed(title='%s: inventory' % name, colour=0x5865F2, description=cut((k['note'] + '\n\n' if k['note'] else '') + (cut('\n'.join(lines), 3300) or 'Nothing here, kupo.'), 4000))
+                why = cut(x['why'], most) if most else ''
+                return '%s**%s** %s · %s · %s' % ('✅ ' if x['id'] in k['picked'] else '', x['name'], where, now(x),
+                                                  '👍' if same and x['rec'] else '%s %s' % (icon, ': '.join(y for y in (word if x['rec'] else '', why) if y)))
+            for most in (200, 80, 50, 30, 15, 0):   # shorter advice before an item is cut off
+                text = '\n'.join(line(x, most) for x in part)
+                if len(note) + len(text) <= 4000:
+                    break
+            e = discord.Embed(title='%s: inventory' % name, colour=0x5865F2, description=cut(note + (text or 'Nothing here, kupo.'), 4090))
             e.set_footer(text='Item · what happens now · what Claude advises (👍 = the same). %s%d item%s. Rules count for all your characters.' % (
                 'Page %d of %d, ' % (k['page'] + 1, pages) if pages > 1 else '', len(shown), '' if len(shown) == 1 else 's'))
             # row 0: what to show
@@ -3052,8 +3062,9 @@ def make_bot(cfg, game):
             if k['done']:
                 button('Undo', 'undo', row=3)
             if pages > 1:
-                button('◀', 'prev', row=3, off=k['page'] == 0)
-                button('▶', 'next', row=3, off=k['page'] == pages - 1)
+                button('◀ Back', 'prev', 'primary', 3, k['page'] == 0)
+                left = len(shown) - first - len(part)
+                button('Next %d ▶' % min(left, BAG_PAGE) if left else 'Last page', 'next', 'primary', 3, not left)
             return {'embed': e, 'view': v}
 
         async def farm_di(self, it, name, i, yes):
