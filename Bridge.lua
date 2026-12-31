@@ -112,10 +112,14 @@ v1.16.1 (Mark, 12-30: Inventory looked cut off after Prism Powder): 25 items a p
 v1.16.2 (Mark, 12-30): BAGS on the card is now ITEMS; the bot only.
 v1.17.0 (Mark, 12-30: more alerts): stuck farm, EP drop, supplies low, no Reraise, party member down
 or gone, Sortie plate; silent and loud ones; Mute 1 hour; the bot only.
+v1.17.1 (Mark, 12-30 20:11: "When I give a confirmation to update add-ons, it should [not] reject me"):
+//bridge update all now = the Yes: stops the farm itself and goes ahead. It only holds back while he is
+fighting below 50% HP. A farm that was just stopped no longer counts as running (AA's farm file says
+"running" for up to 90 s after: 20:08:42 stopped, 20:08:54 refused).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.17.0'
+_addon.version = '1.17.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -155,7 +159,7 @@ end
 local ALLOW_DEFAULT = {
     '^aa$', '^aa%s', '^gh%s', '^gh$', '^ml%s', '^ml$', '^gs%s',
     '^lua [rlu] [%w_%-]+$', '^lua reload [%w_%-]+$', '^lua load [%w_%-]+$', '^lua unload [%w_%-]+$',
-    '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge update all$', '^bridge status$',
+    '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge update all$', '^bridge update all now$', '^bridge status$',
     '^bridge portrait$', '^bridge portrait files$', '^bridge portrait fast$', '^bridge shutdown$', '^bridge shutdown cancel$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
 }
 local function allow_list()
@@ -1057,6 +1061,10 @@ function U.status()
 end
 -- what the addons say while they update; and whether GardenHelper / MuleLogger are at work
 function U.heard(s)
+    -- v1.17.1: AA's farm ended just now, whatever its farm file still says
+    if s:find('[AA]', 1, true) and (s:match(' farm .- stopped %(') or s:find('fighting stopped', 1, true) or s:find('farm is not running', 1, true)) then
+        U.stopped = os.time()
+    end
     if s:match('^%W*GardenHelper') or s:match('^%W*MuleLogger') then
         table.insert(U.lines, os.clock())
         if #U.lines > 4 then table.remove(U.lines, 1) end
@@ -1142,13 +1150,39 @@ function U.farm()
     if not f then return false end
     local l = f:read('*l') or ''; f:close()
     local y, m, d, H_, M_, S_ = l:match('^(%d+)%-(%d+)%-(%d+) (%d+):(%d+):(%d+) running')
-    return y and math.abs(os.time() - os.time({year = y, month = m, day = d, hour = H_, min = M_, sec = S_})) < 90 or false
+    local t = y and os.time({year = y, month = m, day = d, hour = H_, min = M_, sec = S_})
+    if not t or U.stopped and t <= U.stopped then return false end
+    return math.abs(os.time() - t) < 90
 end
-function U.step(s) say('addons: ' .. s); out('addons: ' .. s) end
-function U.go()
+function U.step(s) U.beat = os.clock(); say('addons: ' .. s); out('addons: ' .. s) end
+-- v1.17.1: "now" = he was asked and said yes. A fight gets 20 s to end by itself (AA still fights
+-- then); after that it goes ahead unless his HP is under 50%, for up to 2 min.
+function U.clear_now()
+    if Z.fighting() then
+        U.step('giving this fight a moment')
+        local t0 = os.clock()
+        while Z.fighting() do
+            local p = windower.ffxi.get_player()
+            local hpp = p and p.vitals and p.vitals.hpp or 0
+            local t = os.clock() - t0
+            if t >= 20 and hpp >= 50 then break end
+            if t >= 120 then return 'he is in a fight with ' .. hpp .. '% HP, so nothing was changed; press it again when he is safe' end
+            coroutine.sleep(0.3)
+        end
+    end
+    if U.farm() then
+        U.step('stopping the farm')
+        windower.send_command('aa farm stop')
+        coroutine.sleep(3)
+    end
+end
+function U.go(now)
     local done = {}
     local function note(s) done[#done + 1] = s; U.step(s) end
-    if Z.fighting() then
+    if now then
+        local why = U.clear_now()
+        if why then return why end
+    elseif Z.fighting() then
         U.step('after this fight')
         local t0 = os.clock()
         while Z.fighting() and os.clock() - t0 < 120 do coroutine.sleep(0.3) end
@@ -1185,7 +1219,15 @@ function U.go()
                     U.step(a.name .. ' v' .. have .. ' -> v' .. new .. '...')
                     U.err = nil
                     windower.send_command(a.cmd)
-                    if U.wait(a, new, 45) then note(a.name .. ' updated: v' .. have .. ' -> v' .. new)
+                    local got = U.wait(a, new, 45)
+                    if not got and now and U.err and U.err:find('is busy', 1, true) then   -- v1.17.1: AA in the middle of an invite or the like
+                        U.err = nil
+                        windower.send_command('aa cancel')
+                        coroutine.sleep(2)
+                        windower.send_command(a.cmd)
+                        got = U.wait(a, new, 45)
+                    end
+                    if got then note(a.name .. ' updated: v' .. have .. ' -> v' .. new)
                     elseif U.err and U.err:lower():find('already up to date', 1, true) then note(a.name .. ' v' .. have .. ': GitHub still hands out the old files, try again in 5 minutes')
                     else note(a.name .. ' is still v' .. have .. ': ' .. (U.err or 'it gave no answer')) end
                 end
@@ -1203,14 +1245,16 @@ function U.go()
     else note('Bridge is still v' .. _addon.version .. ': the update did not work') end
     out('addons done: ' .. table.concat(done, ' | '))
 end
-function U.run()
-    local why = not me_name() and 'nobody is logged in' or (U.busy and os.clock() - U.busy < 900 and 'already at it') or (Z.step and 'the shutdown is on its way')
-        or (B.shooting and 'a portrait is being taken') or (U.farm() and 'a farm is running, stop it first')
-        or (#U.lines >= 4 and os.clock() - U.lines[1] < 60 and 'GardenHelper or MuleLogger is at work, try again when they are done')
+function U.run(now)
+    -- already at it: v1.17.1: "now" gets past one that hasn't said a word for 3 min
+    local at_it = U.busy and os.clock() - U.busy < 900 and not (now and os.clock() - (U.beat or U.busy) > 180)
+    local why = not me_name() and 'nobody is logged in' or (at_it and 'already at it') or (Z.step and 'the shutdown is on its way')
+        or (B.shooting and 'a portrait is being taken') or (not now and U.farm() and 'a farm is running, stop it first')
+        or (not now and #U.lines >= 4 and os.clock() - U.lines[1] < 60 and 'GardenHelper or MuleLogger is at work, try again when they are done')
     if why then say('addons: not now (' .. why .. ')'); out('addons done: not now, ' .. why); return end
     U.busy = os.clock()   -- a time, so an error can't block it for good
     coroutine.schedule(function()
-        local e = U.go()
+        local e = U.go(now)
         U.busy, U.now, U.t = nil, nil, 0
         if e then say('addons: ' .. e); out('addons done: ' .. e) end
     end, 0)
@@ -1368,7 +1412,7 @@ end
 windower.register_event('addon command', function(cmd, arg, arg2)
     cmd = (cmd or ''):lower()
     if cmd == 'here' then U.here(arg, arg2)   -- an addon's answer to U.ask
-    elseif cmd == 'update' and (arg or ''):lower() == 'all' then U.run()
+    elseif cmd == 'update' and (arg or ''):lower() == 'all' then U.run((arg2 or ''):lower() == 'now')
     elseif cmd == 'update' then
         B.update((arg or ''):lower() == 'check')
     elseif cmd == 'portrait' then

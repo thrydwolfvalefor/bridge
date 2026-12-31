@@ -2813,19 +2813,27 @@ def make_bot(cfg, game):
             if why:
                 await it.response.send_message(why, ephemeral=True)
                 return
-            farm = self.farms(name)
-            if farm and not yes:
+            farm, s = self.farms(name), game.statuses().get(name) or {}
+            fight = s.get('status') == 'engaged'
+
+            def yes_view(label):
                 v = discord.ui.View(timeout=None)
-                v.add_item(discord.ui.Button(label='Yes, update the addons', style=discord.ButtonStyle.danger, custom_id=cid(name, 'y:' + keys[i])))
-                await it.response.send_message('%s is farming %s. Stop that and update the addons?' % (name, farm), view=v, ephemeral=True)
+                v.add_item(discord.ui.Button(label=label, style=discord.ButtonStyle.danger, custom_id=cid(name, 'y:' + keys[i])))
+                return v
+            if (farm or fight) and not yes:   # v1.17.1: says how he is; Yes goes ahead
+                hp = ' with %d%% HP' % s['hpp'] if s.get('hpp') is not None else ''
+                foe = (s.get('target') or {}).get('name') or 'something'
+                how = 'Fighting %s%s.' % (foe, hp) if fight else 'Not in a fight%s.' % hp.replace(' with', ',')
+                await it.response.send_message('%s %s%s the addons?' % ('%s is farming %s.' % (name, farm) if farm else '**%s**:' % name, how,
+                                               ' Stop the farm and update' if farm else ' Update'), view=yes_view('Yes, update the addons'), ephemeral=True)
                 return
             self.updating = True
             try:
                 await it.response.defer(ephemeral=True, thinking=True)
                 log.info('%s (%s) -> %s: update addons', it.user, it.user.id, name)
                 self.watch.quiet[name] = time.time() + 300
-                cmd = (['aa farm stop', 'wait 3'] if farm else []) + ['bridge update all']
-                pos, start, shown, step, done = game.out_size(name), time.time(), None, None, None
+                cmd = ['bridge update all now' if yes else 'bridge update all']   # now: Bridge stops the farm itself and doesn't refuse
+                pos, start, shown, step, done, older = game.out_size(name), time.time(), None, None, None, False
                 game.send(name, cmd)
                 while done is None and time.time() < start + 720:
                     await asyncio.sleep(1)
@@ -2837,7 +2845,10 @@ def make_bot(cfg, game):
                         m = re.search(r' addons done: (.*)', l)
                         if m:
                             done = m.group(1)
-                        elif 'REFUSED: bridge update all' in l:
+                        elif 'REFUSED: bridge update all now' in l and not older:   # Bridge in the game from before v1.17.1
+                            older = True
+                            game.send(name, ['aa farm stop', 'wait 3', 'bridge update all'])
+                        elif re.search(r'REFUSED: bridge update all\s*$', l):   # not the "now" of just before
                             done = 'Bridge in the game is too old for this. Type `//bridge update` there once'
                         else:
                             m = re.search(r'^[\d: -]+addons: (.*)', l)
@@ -2855,8 +2866,11 @@ def make_bot(cfg, game):
                     text = '🔧 **Addons on %s**\n%s' % (PC, '\n'.join('- ' + first_up(x) for x in done.split(' | ')))
                     if 'Bridge updated' in done:
                         text += '\nThe bot restarts now; the card is fresh in about 30 seconds.'
+                more = {}
+                if not yes and done and done.startswith(('not now', 'still fighting')):
+                    more['view'] = yes_view('Update anyway')
                 try:
-                    await it.edit_original_response(content=text[:1900])
+                    await it.edit_original_response(content=text[:1900], **more)
                 except discord.HTTPException:
                     pass
             finally:
