@@ -21,6 +21,7 @@ Claude on your PC). Mark, 12-29: "let's build bridge".
   //bridge update check    only says whether a newer version is there
   //bridge update all      Bridge, AutoAttack, GearSwap, FindAll, GardenHelper (and MuleLogger on
                            Shadowhammer's PCs): loads what is not loaded, gets what is newer on GitHub, adds what is missing to scripts/init.txt
+  //bridge farm <farm>      reloads AutoAttack and starts that farm once it answers
   //bridge shutdown         finishes the fight, warps out, goes to the Mog Garden (AutoAttack does
                            both trips), then /shutdown; //bridge shutdown cancel stops that
 
@@ -125,16 +126,20 @@ v1.18.3 (Mark, 12-30: "which vorseals are unlocked, and which are ready to be pu
 Affi, Dremi and Shiftrix send is written to data/vorseals_<character>_raw.txt; nothing is sent or chosen.
 v1.19.0 (Mark, 12-30: "a status of all your friends and where they're at and what they're doing"): a Friends
 button; the bot only.
+v1.20.0 (Mark, 12-30 20:57: Restart farm did nothing after an update, pressed over and over): //bridge farm
+<farm>. Each press reloaded AutoAttack and so stopped the farm of the press before, 8 s were not always
+enough for it to load, and what was under way got lost when the update reloaded Bridge.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.19.0'
+_addon.version = '1.20.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
 
 local B = {t_in = 0, t_st = 0, echo = 0}
 local U = {}   -- v1.14.0: the other addons
+local R = {}   -- v1.20.0: the farm to start
 local Z = {gen = 0}   -- v1.13.0: the shutdown: step = what it is doing, failed = why it gave up
 -- v1.13.3: the game's answer to a /shutdown just sent (15:05:08 on 12-30, 13 s after the garden:
 -- "You cannot use that command at this time.")
@@ -168,7 +173,7 @@ end
 local ALLOW_DEFAULT = {
     '^aa$', '^aa%s', '^gh%s', '^gh$', '^ml%s', '^ml$', '^gs%s',
     '^lua [rlu] [%w_%-]+$', '^lua reload [%w_%-]+$', '^lua load [%w_%-]+$', '^lua unload [%w_%-]+$',
-    '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge update all$', '^bridge update all now$', '^bridge status$',
+    '^wait%s+%d+%.?%d*$', '^bridge update$', '^bridge update check$', '^bridge update all$', '^bridge farm .+$', '^bridge update all now$', '^bridge status$',
     '^bridge portrait$', '^bridge portrait files$', '^bridge portrait fast$', '^bridge shutdown$', '^bridge shutdown cancel$', '^screenshot png$', '^input /tell %a+ .+$',   -- v1.6.0
 }
 local function allow_list()
@@ -229,6 +234,7 @@ local function run(lines, path)
                     if #rest > 0 then local f = io.open(path, 'w'); if f then f:write(table.concat(rest, '\n') .. '\n'); f:close() end end
                 end
                 out('ran: ' .. l)
+                if c:match('^aa stop') or c:match('^aa farm') then R.clear() end   -- decided otherwise
                 B.echo = os.clock() + (c:match('^aa update') and 90 or 20)
                 windower.send_command(l)
                 if self_reload then return end
@@ -799,6 +805,7 @@ windower.register_event('incoming text', function(text)
     Z.heard(s)
     PL.heard(tostring(text or ''))
     if U.heard then U.heard(s) end
+    if R.heard then R.heard(s) end
     if os.clock() > B.echo then return end
     if s:find('[AA]', 1, true) or s:find('GardenHelper', 1, true) or s:find('MuleLogger', 1, true)
        or s:find('GearSwap', 1, true) or s:find('Bridge', 1, true) or s:find('findAll', 1, true) then out('  ' .. s) end
@@ -951,6 +958,7 @@ windower.register_event('prerender', function()
     end
     if H.from and now - H.from > (H.started and 16 or 6) then let_go('the pictures took too long') end
     U.tick(now)
+    R.tick(now)
     if now >= B.t_st then B.t_st = now + 5; write_status() end
     if not B.busy and now >= B.t_in then
         B.t_in = now + (H.from and 0.3 or 2)
@@ -1352,14 +1360,105 @@ function U.run(now)
     local why = not me_name() and 'nobody is logged in' or (at_it and 'already at it') or (Z.step and 'the shutdown is on its way')
         or (B.shooting and 'a portrait is being taken') or (not now and U.farm() and 'a farm is running, stop it first')
         or (not now and #U.lines >= 4 and os.clock() - U.lines[1] < 60 and 'GardenHelper or MuleLogger is at work, try again when they are done')
+    if why and why ~= 'already at it' and R.next and not R.next.reload then R.clear() end   -- the farm wasn't stopped
     if why then say('addons: not now (' .. why .. ')'); out('addons done: not now, ' .. why); return end
     U.busy = os.clock()   -- a time, so an error can't block it for good
     coroutine.schedule(function()
         local e = U.go(now)
         U.busy, U.now, U.t = nil, nil, 0
-        if e then say('addons: ' .. e); out('addons done: ' .. e) end
+        if e then
+            if R.next and not R.next.reload then R.clear() end
+            say('addons: ' .. e); out('addons done: ' .. e)
+        end
     end, 0)
 end
+
+-- ---------------------------------------------------------------------------
+-- v1.20.0: //bridge farm <farm> -- reloads AutoAttack, waits until it answers (not a fixed time) and
+-- starts the farm, again if AA says nothing. "after <farm>": once the update under way is done, no
+-- reload. One at a time: pressed again it changes nothing. Kept in a file, so that it goes on when
+-- Bridge itself is reloaded.
+-- ---------------------------------------------------------------------------
+R.file = DIR .. 'farm_next.txt'
+function R.say(s)
+    local heard = os.clock() <= B.echo   -- then the chat line gets into the out file by itself
+    say('farm: ' .. s)
+    if not heard then out('farm: ' .. s) end
+end
+function R.clear()
+    if R.next then R.next = nil; os.remove(R.file) end
+end
+function R.set(farm, after)
+    local n = me_name()
+    if not n or farm == '' then return end
+    if Z.step then return R.say('not now, the shutdown is on its way.') end
+    if R.next and R.next.farm == farm and os.time() - R.next.at < 300 then return R.say(farm .. ' is being started already, one moment.') end
+    R.gen = (R.gen or 0) + 1
+    R.on = nil
+    R.next = {who = n, farm = farm, reload = not after, at = os.time(), t = os.clock() + (after and 5 or 0)}
+    local f = io.open(R.file, 'w')
+    if f then f:write(table.concat({n, farm, after and 0 or 1, os.time()}, '|') .. '\n'); f:close() end
+    if after then R.say(farm .. ' starts again after the update.') end
+end
+function R.load()   -- what was on its way when Bridge was reloaded
+    local f = io.open(R.file, 'r')
+    if not f then return end
+    local n, farm, rl, at = (f:read('*l') or ''):match('^([^|]+)|([^|]+)|(%d)|(%d+)$'); f:close()
+    if n and os.time() - tonumber(at) < 900 then R.next = {who = n, farm = farm, reload = rl == '1', at = tonumber(at), t = os.clock() + 5}
+    else os.remove(R.file) end
+end
+function R.go(j, gen)
+    local aa
+    for _, a in ipairs(U.all) do if a.name == 'AutoAttack' then aa = a end end
+    local function mine() return R.next == j and R.gen == gen and me_name() == j.who end
+    if j.reload then
+        R.say('reloading AutoAttack, then ' .. j.farm .. '.')
+        windower.send_command('lua r autoattack')
+    end
+    if not U.way then U.look() end
+    local up = U.wait(aa, nil, 15)
+    if not mine() then return end
+    if not up then
+        windower.send_command('lua load autoattack')
+        up = U.wait(aa, nil, 15)
+        if not mine() then return end
+    end
+    if not up then return 'AutoAttack does not answer, so ' .. j.farm .. ' was not started.' end
+    coroutine.sleep(U.way and 2 or 6)
+    for _ = 1, 3 do
+        if not mine() then return end
+        R.ack = nil
+        R.listen = true
+        windower.send_command('aa farm ' .. j.farm)
+        for _ = 1, 24 do
+            coroutine.sleep(0.5)
+            if R.ack or not mine() then break end
+        end
+        R.listen = nil
+        if R.ack then return j.farm .. ' is on its way.' end
+    end
+    return mine() and 'AutoAttack said nothing to "aa farm ' .. j.farm .. '".' or nil
+end
+function R.tick(now)
+    local j = R.next
+    if not j or now < j.t or R.on and now - R.on < 240 or U.busy and now - U.busy < 900 or Z.step or B.shooting then return end
+    if me_name() ~= j.who then return end
+    R.on, R.gen = now, (R.gen or 0) + 1
+    local gen = R.gen
+    coroutine.schedule(function()
+        local s = R.go(j, gen)
+        if R.gen ~= gen then return end   -- another one took over
+        R.on = nil
+        if s then R.say(s) end
+        if R.next == j then R.clear() end
+    end, 0)
+end
+function R.heard(s)
+    if not R.listen or not s:find('[AA]', 1, true) then return end
+    local l = s:lower()
+    if (l:find('farm', 1, true) or l:find('plan for', 1, true)) and not l:find('stopped', 1, true) then R.ack = true end
+end
+R.load()
 
 -- ---------------------------------------------------------------------------
 -- v1.13.0: //bridge shutdown -- everything happens here, so it goes on without Discord
@@ -1510,16 +1609,23 @@ function B.shutdown(cancel)
     end, 0)
 end
 
-windower.register_event('addon command', function(cmd, arg, arg2)
+windower.register_event('addon command', function(cmd, a1, a2, ...)   -- not "arg": Lua 5.1 hides that name in a function with ...
     cmd = (cmd or ''):lower()
-    if cmd == 'here' then U.here(arg, arg2)   -- an addon's answer to U.ask
-    elseif cmd == 'update' and (arg or ''):lower() == 'all' then U.run((arg2 or ''):lower() == 'now')
+    if cmd == 'farm' then
+        if not a1 then return R.say('which one? //bridge farm Glavoid Shell') end
+        local w = {a1, a2, ...}
+        local after = (a1 or ''):lower() == 'after' and #w > 1
+        if after then table.remove(w, 1) end
+        return R.set(table.concat(w, ' '), after)
+    end
+    if cmd == 'here' then U.here(a1, a2)   -- an addon's answer to U.ask
+    elseif cmd == 'update' and (a1 or ''):lower() == 'all' then U.run((a2 or ''):lower() == 'now')
     elseif cmd == 'update' then
-        B.update((arg or ''):lower() == 'check')
+        B.update((a1 or ''):lower() == 'check')
     elseif cmd == 'portrait' then
-        B.portrait((arg or ''):lower() == 'files', (arg or ''):lower() == 'fast')
+        B.portrait((a1 or ''):lower() == 'files', (a1 or ''):lower() == 'fast')
     elseif cmd == 'shutdown' then
-        B.shutdown((arg or ''):lower() == 'cancel')
+        B.shutdown((a1 or ''):lower() == 'cancel')
     elseif cmd == 'status' then
         write_status()
         windower.add_to_chat(207, '[Bridge] status written: ' .. DIR .. 'status/' .. tostring(me_name()) .. '.json')

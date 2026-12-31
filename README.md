@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.19.0**
+Current version: **1.20.0**
 
 ## Install
 
@@ -30,7 +30,7 @@ By default only these commands run:
 - `aa …`, `gh …`, `ml …`, `gs …`
 - `lua r|l|u|reload|load|unload <addon>`
 - `wait <seconds>`
-- `bridge update`, `bridge update all`, `bridge update check`, `bridge status`, `bridge portrait`
+- `bridge farm <farm>`, `bridge update`, `bridge update all`, `bridge update check`, `bridge status`, `bridge portrait`
 - `screenshot png` and `input /tell <name> <message>`
 
 Anything else is refused and recorded in the out file. So is any line with a `;` in it, because Windower would run what follows as a second command.
@@ -67,6 +67,7 @@ The status file holds:
 | `//bridge status` | Writes the status file now. |
 | `//bridge update` | Gets the newest version from this repo and checks each file: its size, that `.lua` files load, and the version. Only then are the files replaced. The old files go to `backups/v<old>/`, and Bridge reloads itself. |
 | `//bridge update check` | Only says whether a newer version is available. |
+| `//bridge farm <farm>` | Reloads AutoAttack, waits until it answers, and starts that farm. This is what **Restart farm** sends; pressing it again while it is on its way changes nothing. |
 | `//bridge update all` | Bridge, AutoAttack, GearSwap, FindAll and GardenHelper, and MuleLogger on a PC with Shadowhammer among the bot's `characters`: loads the ones that are not loaded, updates the ones GitHub has a newer version of (each with its own update command, so files are checked, the old ones kept, and nothing goes back a version), and adds missing `lua load` lines to `scripts/init.txt` (the file before that is `init.txt.bak-addons`; a line you commented out is left alone). Not during a farm, or while GardenHelper or MuleLogger is working; in a fight it waits for the end of it. |
 
 ## Discord bot

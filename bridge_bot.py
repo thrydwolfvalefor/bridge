@@ -57,7 +57,7 @@ FRIENDS = ['Mythrandiir', 'Vayne', 'Scracheebrat']   # MuleLogger is not theirs
 BUTTONS = [
     # fighting
     {'label': 'Farm DI', 'style': 'green', 'farm': 'di', 'row': 0},
-    {'label': 'Restart farm', 'style': 'green', 'commands': ['lua r autoattack', 'wait 8', 'aa farm {farm}'], 'row': 0},
+    {'label': 'Restart farm', 'style': 'green', 'commands': ['bridge farm {farm}'], 'row': 0},
     {'label': 'AA fight', 'style': 'green', 'farm': 'fight', 'row': 0},
     {'label': 'AA stop', 'style': 'red', 'commands': ['aa stop'], 'row': 0},
     {'label': 'AA reload', 'style': 'grey', 'commands': ['lua r autoattack'], 'row': 0},
@@ -2193,6 +2193,7 @@ def make_bot(cfg, game):
             self.chan, self.said, self.next_cards, self.next_plates = None, None, 0, 0
             marks['mute'] = self.state.get('mute_until') or 0
             self.card_chans, self.friends_all = set(), 0
+            self.after = None   # the farm that starts again after an update
             self.ledger, self.next_save = Ledger(self.state), 0
             self.restart = self.updating = False
             self.up, self.picks, self.tries, self.camera = {}, {}, {}, asyncio.Lock()
@@ -2657,6 +2658,10 @@ def make_bot(cfg, game):
                     if (b.get('farm') in ('di', 'stockup', 'fight') or any('{farm}' in c for c in b.get('commands', ()))) and own and name not in own:
                         await it.response.send_message('%s is not one of your farmers, kupo. If you mean it, type it in Command….' % name, ephemeral=True)
                         return
+                    if self.updating and (b.get('farm') or any('{farm}' in c for c in b.get('commands', ()))):
+                        await it.response.send_message('The addons are being updated, kupo. Give it a minute.' + (
+                            ' **%s** starts again by itself after that.' % self.after if self.after else ''), ephemeral=True)
+                        return
                     if b.get('show') == 'farm':
                         await self.farm_status(it, name)
                     elif b.get('show') == 'party':
@@ -2997,15 +3002,18 @@ def make_bot(cfg, game):
                 hp = ' with %d%% HP' % s['hpp'] if s.get('hpp') is not None else ''
                 foe = (s.get('target') or {}).get('name') or 'something'
                 how = 'Fighting %s%s.' % (foe, hp) if fight else 'Not in a fight%s.' % hp.replace(' with', ',')
-                await it.response.send_message('%s %s%s the addons?' % ('%s is farming %s.' % (name, farm) if farm else '**%s**:' % name, how,
-                                               ' Stop the farm and update' if farm else ' Update'), view=yes_view('Yes, update the addons'), ephemeral=True)
+                await it.response.send_message('%s %s%s the addons%s?' % ('%s is farming %s.' % (name, farm) if farm else '**%s**:' % name, how,
+                                               (' Stop the farm, update' if self.state['farms'].get(name) else ' Stop the farm and update') if farm else ' Update', ', and start it again' if farm and self.state['farms'].get(name) else ''), view=yes_view('Yes, update the addons'), ephemeral=True)
                 return
             self.updating = True
             try:
                 await it.response.defer(ephemeral=True, thinking=True)
                 log.info('%s (%s) -> %s: update addons', it.user, it.user.id, name)
                 self.watch.quiet[name] = time.time() + 300
-                cmd = ['bridge update all now' if yes else 'bridge update all']   # now: Bridge stops the farm itself and doesn't refuse
+                self.after = farm and yes and self.state['farms'].get(name) or None
+                if self.after and bad_command(self.after):
+                    self.after = None
+                cmd = (['bridge farm after ' + self.after] if self.after else []) + ['bridge update all now' if yes else 'bridge update all']   # now: Bridge stops the farm itself and doesn't refuse
                 pos, start, shown, step, done, older = game.out_size(name), time.time(), None, None, None, False
                 game.send(name, cmd)
                 while done is None and time.time() < start + 720:
@@ -3037,6 +3045,8 @@ def make_bot(cfg, game):
                     text = 'No answer from Bridge, kupo. In the game, try `//lua r bridge`.' if not step else 'It never finished, kupo. The last word was: %s' % step
                 else:
                     text = '🔧 **Addons on %s**\n%s' % (PC, '\n'.join('- ' + first_up(x) for x in done.split(' | ')))
+                    if self.after and 'nothing was changed' not in done and not done.startswith('not now'):
+                        text += '\n- **%s** starts again now' % self.after
                     if 'Bridge updated' in done:
                         text += '\nThe bot restarts now; the card is fresh in about 30 seconds.'
                 more = {}
@@ -3541,6 +3551,8 @@ def make_bot(cfg, game):
             waits = sum(float(m.group(1)) for c in commands for m in [re.match(r'wait\s+([\d.]+)', c)] if m)
             if 'aa update' in commands:   # downloads, then reloads
                 waits += 60
+            if commands[0].startswith('bridge farm'):   # until AutoAttack is there
+                waits += 45
             while time.time() - start < 60 + waits:
                 await asyncio.sleep(2)
                 if not who:
