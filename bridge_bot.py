@@ -864,7 +864,7 @@ def party_list(s):
 
 
 def bags_party(s, cfg):
-    """Bags on the left, the party on the right, as a block of 31 letters a line: the phone puts
+    """Items on the left, the party on the right, as a block of 31 letters a line: the phone puts
     fields under each other, but leaves this side by side."""
     def yes(n):   # Rare: one or none
         return None if n is None else 'Yes' if n else 'No'
@@ -877,7 +877,7 @@ def bags_party(s, cfg):
     for p in party_list(s):
         n = str(p.get('name'))
         right.append('%-10s %4s' % (cfg['nicknames'].get(n, n)[:10], 'away' if p.get('away') else 'dead' if not p.get('hpp') else '%s%%' % p['hpp']))
-    left, right = ['BAGS'] + left, ['PARTY'] + right   # in the block, so that they line up
+    left, right = ['ITEMS'] + left, ['PARTY'] + right   # in the block, so that they line up
     rows = max(len(left), len(right))
     left, right = left + [''] * (rows - len(left)), right + [''] * (rows - len(right))
     return '```\n%s\n```' % '\n'.join(('%-14s  %s' % x).rstrip() for x in zip(left, right)).replace('`', "'")

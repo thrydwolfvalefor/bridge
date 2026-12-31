@@ -109,10 +109,11 @@ the NM log, AA v9.33+) to #aa-learnings once an hour when it changed; the PC wit
 the new posts into it, and the next AutoAttack release ships them. Bot settings: learn_channel,
 learn_sync_dir.
 v1.16.1 (Mark, 12-30: Inventory looked cut off after Prism Powder): 25 items a page, a clear Next button; the bot only.
+v1.16.2 (Mark, 12-30): BAGS on the card is now ITEMS; the bot only.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.16.1'
+_addon.version = '1.16.2'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
