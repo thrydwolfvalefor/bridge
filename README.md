@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.22.1**
+Current version: **1.23.0**
 
 ## Install
 
@@ -68,6 +68,7 @@ The status file holds:
 | `//bridge update` | Gets the newest version from this repo and checks each file: its size, that `.lua` files load, and the version. Only then are the files replaced. The old files go to `backups/v<old>/`, and Bridge reloads itself. |
 | `//bridge update check` | Only says whether a newer version is available. |
 | `//bridge farm <farm>` | Sends `aa stop`, then starts that farm. AutoAttack is only reloaded when it doesn't answer or a newer version of it is on the PC. This is what **Restart farm** sends; pressing it again while it is on its way changes nothing. |
+| `//bridge vorseals` | Reads your vorseals and Escha kills now, if you stand next to Affi, Dremi or Shiftrix, and says what was read last. |
 | `//bridge gear move <ids>` | Puts those pieces (item ids, separated by commas) into a wardrobe with room. This is what **Fix it** on the Gear page sends. |
 | `//bridge update all` | Bridge, AutoAttack, GearSwap, FindAll and GardenHelper, and MuleLogger on a PC with Shadowhammer among the bot's `characters`: loads the ones that are not loaded, updates the ones GitHub has a newer version of (each with its own update command, so files are checked, the old ones kept, and nothing goes back a version), and adds missing `lua load` lines to `scripts/init.txt` (the file before that is `init.txt.bak-addons`; a line you commented out is left alone). Not during a farm, or while GardenHelper or MuleLogger is working; in a fight it waits for the end of it. |
 
@@ -84,6 +85,8 @@ The status file holds:
 **Shutdown** asks once, then the game does it by itself, with or without Discord: it finishes the fight at hand (3 minutes at most) and stops AutoAttack, warps out, goes to the Mog Garden, waits until everything has loaded, and closes the game with `/shutdown` (sent again every few seconds while the game refuses it). If the garden can't be reached, it closes in a town; out in the field it gives up and you get an alert. Pressing it again offers to cancel. In game: `//bridge shutdown` and `//bridge shutdown cancel`. It needs AutoAttack for the trips.
 
 **Gear** shows what you have on, and what you last had on for TP, weapon skills and idle. The review compares your bags with the character's GearSwap files (`GearSwap/data/<Name>_<JOB>.lua`), for any job in the menu: **To move** (set pieces in a satchel, sack, case, safe or on a storage slip), **Missing** (named in a set, but you don't have them), **Not needed** (no set and no addon names them, and no other job you have leveled wears them), **Upgrades** (the same piece exists with a higher +) and **Wardrobe space**. Weapons are listed apart, because GearSwap files rarely name them. **Farm next** is a hand-written list per character and job (`farm_next.json`) of what to get next, where and why; it counts what you have of the gil, currencies (from FindAll's `//find cur`) and items it takes, and ticks off what you own by now. **Fix it** puts what is in reach into a wardrobe, **Clear inventory** does that with set pieces in your inventory. Nothing is ever dropped or sold from here. When a set piece ends up in the wrong bag, you get an alert with a Fix it button.
+
+**Vorseals** shows your silt, Escha kills and dragon totals, which tiers can be bought and how far the next ones are. Bridge reads them without opening a menu when you stand still next to Affi, Dremi or Shiftrix and the Register of Deeds (once per visit, then every 10 minutes).
 
 **Friends** shows everyone whose PC runs Bridge and this bot on the server: job, place, what they are doing, farm progress, EP/hr, or since when they are offline. It reads the cards the PCs post, only in channels that whoever presses it can see too.
 
@@ -161,7 +164,7 @@ In `data/bot_config.json` (restart the bot after a change):
 | `allowed_users` | User IDs that may press the buttons, besides the bot's owner. |
 | `owner_allowed` | `false`: the bot's owner can't press buttons and gets no alerts here. |
 | `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |
-| `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. The kinds: start, item, idle, gone, back, dead, full, stop, visitant, tell, drop, stuck (a farm where nothing dies and no step gets done for 15 minutes; 45 for dragons), ep (EP/hr well under what the camp gave before), low (supplies), reraise (it was on and isn't any more), party (a player in the party is down, left or disconnected), gear (a set piece got into a bag it can't be put on from), plate (a new Sortie plate is ready, or Ruspix's plate is full). |
+| `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. The kinds: start, item, idle, gone, back, dead, full, stop, visitant, tell, drop, stuck (a farm where nothing dies and no step gets done for 15 minutes; 45 for dragons), ep (EP/hr well under what the camp gave before), low (supplies), reraise (it was on and isn't any more), party (a player in the party is down, left or disconnected), gear (a set piece got into a bag it can't be put on from), vorseal (a new vorseal tier can be bought), plate (a new Sortie plate is ready, or Ruspix's plate is full). |
 | `alerts_silent` | Kinds that come without a sound: `["start", "item", "back", "low", "plate"]`. **Mute 1 hour** turns all of this PC's alerts off for an hour; press it again to end that. |
 | `low` | When supplies count as low: `{"prism_powder": 12, "silent_oil": 12, "red_curry": 4}`. `reraise3` and `instant_warp` work too. |
 | `summary` | When to send the morning summary, by this PC's clock (`"08:00"`; `""` for none). It covers the last 12 hours: kills, EP, CP, dragons, farmed items and deaths, with a graph of EP/hr and DPS. |

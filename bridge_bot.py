@@ -82,6 +82,7 @@ BUTTONS = [
     {'label': 'New portrait', 'style': 'grey', 'show': 'portrait', 'row': 3},
     {'label': 'Update Addons', 'style': 'grey', 'show': 'update', 'row': 3},
     {'label': 'Shutdown', 'style': 'red', 'show': 'shutdown', 'row': 3},
+    {'label': 'Vorseals', 'style': 'blue', 'show': 'vorseals', 'row': 4},
 ]
 DEFAULTS = {
     'token': '', 'channel': 'ffxi-bridge', 'characters': [],
@@ -90,7 +91,7 @@ DEFAULTS = {
     'allowed_users': [],    # Discord user IDs that may press buttons, besides the bot's owner
     'owner_allowed': True,  # the bot's owner may press buttons / gets the alerts
     'alerts': True, 'alerts_off': [],   # kinds you don't want: start, item, idle, gone, back, dead, full, stop,
-                                          # visitant, tell, drop, stuck, ep, low, reraise, party, plate, gear
+                                          # visitant, tell, drop, stuck, ep, low, reraise, party, plate, gear, vorseal
     'alerts_silent': ['start', 'item', 'back', 'low', 'plate'],   # these come without a sound
     'low': {'prism_powder': 12, 'silent_oil': 12, 'red_curry': 4},   # "low" alert: this many or fewer left
     'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
@@ -899,6 +900,69 @@ def read_card(embeds):
 
 def short_text(x, n):
     return x if len(x) <= n else x[:n - 1].rstrip() + '…'
+
+
+# key: (name, silt a tier, what unlocks it: kills in the book, the counts for tiers 1 to 11). BG Wiki, Vorseals;
+# checked against Shadowhammer's own tiers, 12-31.
+DRAGON_TIERS = (1, 5, 10, 20, 40, 60, 80, 100, 160, 240, 360)
+VORSEALS = {
+    'hp': ('HP / MP', 1200, 'kills', (10, 50, 100, 500, 1000, 5000, 10000, 25000, 50000, 75000, 110000)),
+    'spoils': ('Spoils', 50000, 'nms', (10, 25, 50, 100, 200, 350, 550, 800, 1100, 1500, 2000)),
+    'regen': ('Regen', 1500, 'azi', DRAGON_TIERS), 'refresh': ('Refresh', 1500, 'naga', DRAGON_TIERS), 'acc2': ('Accuracy++', 1500, 'quetz', DRAGON_TIERS),
+    'acc': ('Accuracy / Evasion', 600, None, ()), 'def': ('Defense', 600, None, ()), 'atk': ('Attack', 600, None, ()),
+    'macc': ('Magic Accuracy / Evasion', 600, None, ()), 'mdef': ('Magic Defense', 600, None, ()), 'matk': ('Magic Attack', 600, None, ()),
+    'dex': ('DEX / AGI', 800, None, ()), 'str': ('STR / VIT', 800, None, ()), 'int': ('INT / MND / CHR', 800, None, ()),
+    'rare': ('Rare Enemy', 1000, None, ()), 'luck': ('Luck', 1000, None, ()), 'killer': ('Killer', 10000, None, ()),
+}
+COUNTS = {'kills': 'Escha kills', 'nms': 'Escha NMs', 'azi': 'Azi Dahaka', 'naga': 'Naga Raja', 'quetz': 'Quetzalcoatl'}
+
+
+def vorseal_todo(v):
+    """[(key, tier you have, tiers unlocked)] that can be bought, from the kills in the Register of Deeds."""
+    if not v or not v.get('tiers') or not v.get('at_book'):
+        return []
+    return [(k, v['tiers'].get(k, 0), n) for k, (_, _, c, at) in VORSEALS.items() if c for n in [sum((v.get(c) or 0) >= x for x in at)] if n > v['tiers'].get(k, 0)]
+
+
+def vorseal_line(v):
+    if not v or not v.get('tiers'):
+        return ''
+    todo = vorseal_todo(v)
+    return '🌀 Vorseals: ' + ('**%d can be bought**' % sum(n - have for _, have, n in todo) if todo else '%d tiers' % sum(v['tiers'].values())) + ' · silt %s' % short(v.get('silt') or 0)
+
+
+def vorseal_text(v):
+    if not v:
+        return ('Nothing read yet, kupo. Stand still for a few seconds next to Affi (Escha - Zi\'Tah), Dremi (Escha - Ru\'Aun) or Shiftrix (Reisenjima): '
+                'Bridge reads them and the Register of Deeds by itself, without a menu.')
+    l, silt = [], v.get('silt') or 0
+    if v.get('at_npc'):
+        l.append('Silt **%s**%s' % (format(silt, ','), ' · Escha Beads **%s**' % format(v['beads'], ',') if v.get('beads') is not None else ''))
+    todo = vorseal_todo(v)
+    if todo:
+        cost = sum((n - have) * VORSEALS[k][1] for k, have, n in todo)
+        l += ['', '**Can be bought now** (%s silt%s)' % (format(cost, ','), '' if silt >= cost else ', more than you have')]
+        l += ['✅ **%s** tier %s' % (VORSEALS[k][0], n if n - have == 1 else '%d to %d' % (have + 1, n)) for k, have, n in todo]
+    if v.get('at_book'):
+        l += ['', '**Next unlocks**']
+        for k, (name, _, c, at) in VORSEALS.items():
+            if c:
+                n = v.get(c) or 0
+                nxt = next((x for x in at if x > n), None)
+                i = sum(n >= x for x in at)
+                if nxt:
+                    low = at[i - 1] if i else 0
+                    done = int((n - low) * 10 / (nxt - low))
+                    l.append('**%s** tier %d · %s %s of %s\n%s' % (name, i + 1, COUNTS[c], format(n, ','), format(nxt, ','), '🟩' * done + '⬛' * (10 - done)))
+                else:
+                    l.append('**%s** · all 11 unlocked (%s %s)' % (name, COUNTS[c], format(n, ',')))
+    if v.get('tiers'):
+        t = v['tiers']
+        l += ['', '**Your tiers**', ' · '.join('%s **%d**' % (name, t.get(k, 0)) for k, (name, *_) in VORSEALS.items()),
+              '-# The ones not under Next unlocks come from missions, quests and titles. Bridge can\'t see yet when one of those is waiting.']
+    at = [v[k] for k in ('at_npc', 'at_book') if v.get(k)]
+    l.append('-# Read <t:%d:R>.' % min(at))
+    return '\n'.join(l).strip()
 
 
 def friends_text(cards, now):
@@ -2101,6 +2165,8 @@ def make_bot(cfg, game):
                 part, full, exact = ruspix
                 plate += ' · 🟣 Ruspix: %s' % ('**full**' if part >= 1 else '%s%d%%, full <t:%d:R>' % ('' if exact else 'about ', part * 100, full))
             low += '\n' + plate   # right under the block
+        if vorseal_line(s.get('vorseals')):
+            low += '\n' + vorseal_line(s['vorseals'])
         e.add_field(name='\u200b', value=low, inline=False)   # the empty name is the space above it
         return cards
 
@@ -2419,6 +2485,7 @@ def make_bot(cfg, game):
                 self.next_plates = now + 60
                 await self.sortie(now)
                 await self.gear_watch(st, now)
+                await self.vorseal_watch(st, now)
             if now < self.next_cards:
                 return
             self.next_cards = now + max(10, int(cfg['card_seconds']))
@@ -2543,6 +2610,21 @@ def make_bot(cfg, game):
             v = discord.ui.View(timeout=None)
             v.add_item(discord.ui.Button(label=buttons[i]['label'], style=discord.ButtonStyle.primary, custom_id=cid(name, 'b:' + keys[i])))
             return v
+
+        async def vorseal_watch(self, st, now):
+            """A vorseal tier is unlocked and not bought: said once for each tier."""
+            told = self.state.setdefault('vorseals', {})
+            for n in own:
+                v = (st.get(n) or {}).get('vorseals')
+                todo = [(k, have, up) for k, have, up in vorseal_todo(v) if up > told.get(n, {}).get(k, 0)]
+                if not todo or age(st[n], now) > FRESH or now < marks['mute']:
+                    continue
+                told.setdefault(n, {}).update({k: up for k, _, up in todo})
+                save_json(STATE, self.state)
+                if cfg['alerts'] and 'vorseal' not in cfg['alerts_off']:
+                    cost = sum((up - have) * VORSEALS[k][1] for k, have, up in todo)
+                    await self.alert('🌀 **%s** can buy a new vorseal: %s, for %s silt (you have %s). Affi, Dremi and Shiftrix sell them, kupo!' % (
+                        n, ', '.join('**%s** tier %d' % (VORSEALS[k][0], up) for k, _, up in todo), format(cost, ','), format(v.get('silt') or 0, ',')), kind='vorseal')
 
         async def friends(self, it):
             """Everyone with a Bridge on this server: read off the cards their PCs post here."""
@@ -2693,6 +2775,9 @@ def make_bot(cfg, game):
                         await self.new_portrait(it, name)
                     elif b.get('show') in ('inventory', 'junk'):
                         await self.bag_page(it, seen)
+                    elif b.get('show') == 'vorseals':
+                        s = game.statuses().get(name) or {}
+                        await it.response.send_message(embed=discord.Embed(title='%s: vorseals' % name, colour=0x5865F2, description=cut(vorseal_text(s.get('vorseals')), 4000)), ephemeral=True)
                     elif b.get('show') == 'friends':
                         await self.friends(it)
                     elif b.get('show') == 'mute':

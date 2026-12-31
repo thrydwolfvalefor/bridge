@@ -137,10 +137,11 @@ After an update what ran before goes on: a farm of any kind, aa fight / pull / a
 carry on by itself).
   v1.22.0  Bot: Farm next on the Gear page (farm_next.json); weapons apart from the gear no set uses.
   v1.22.1  the vorseal recorder hears every NPC and book in the Escha zones; menu pictures (data/vorseal_pics.txt).
+  v1.23.0  vorseals: kills, silt and tiers read next to the Escha NPCs without a menu; //bridge vorseals.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.22.1'
+_addon.version = '1.23.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -706,9 +707,8 @@ windower.register_event('incoming chunk', function(id, data)
 end)
 -- v1.18.3: everything the Escha NPCs say and send, whole, to learn how the vorseals are in it.
 -- v1.22.1: every NPC and book in the three Escha zones, also the talk you start (0x01A), where it stands,
--- and messages with numbers in them (0x02A). With a file data/vorseal_pics.txt there, the menu pages too:
--- a Windower screenshot every 3 s while a menu is open (200 at most).
-local VR = {last = -99, pic = 0, pics = 0, zones = {[288] = true, [289] = true, [291] = true},
+-- and messages with numbers in them (0x02A).
+local VR = {last = -99, next = 0, tries = 0, zones = {[288] = true, [289] = true, [291] = true},
     ins = {[0x027] = true, [0x02A] = true, [0x032] = true, [0x033] = true, [0x034] = true, [0x036] = true, [0x052] = true, [0x053] = true, [0x05C] = true, [0x118] = true}}
 local function vr_note(what)
     local p = windower.ffxi.get_player()
@@ -762,17 +762,122 @@ windower.register_event('incoming text', function(text)
     local s = tostring(text or ''):gsub('[\30\31\127].', ''):gsub('[%z\1-\31\127]', ' ')
     if p and (p.status == 4 or os.clock() - VR.last < 8) and not s:find('[AA]', 1, true) and not s:find('[Bridge]', 1, true) then vr_note('text ' .. s) end
 end)
-function VR.tick(now)
-    if not VR.who or now < VR.pic then return end
-    VR.pic = now + 3
-    local p = windower.ffxi.get_player()
-    if not p or p.status ~= 4 or VR.pics >= 200 or now - VR.last > 300 then return end
-    if VR.want == nil then
-        local f = io.open(DIR .. 'vorseal_pics.txt', 'r')
-        VR.want = f ~= nil
-        if f then f:close() end
+-- v1.23.0: read them without a menu. The first answer (0x034) holds everything: the Register of Deeds
+-- the kills, Affi / Dremi / Shiftrix the silt and the tiers bought (half a byte each, in this order).
+-- Standing still and idle next to them, Bridge asks like a click does (0x01A), keeps the answer from
+-- opening a menu, and says goodbye as "Nothing for now" does (0x05B). Once per visit, then every 10 min.
+VR.order = {'hp', 'acc', 'def', 'atk', 'macc', 'mdef', 'matk', 'dex', 'str', 'int', 'null', 'killer', 'dt', 'spoils', 'rare', 'luck', 'regen', 'refresh', 'acc2'}
+function VR.say(x) windower.add_to_chat(207, '[Bridge] ' .. x) end
+VR.nums = {'silt', 'beads', 'kills', 'nms', 'azi', 'naga', 'quetz', 'at_npc', 'at_book'}
+local function vr_num(d, at, n)
+    local v = 0
+    for i = n - 1, 0, -1 do v = v * 256 + (d:byte(at + i) or 0) end
+    return v
+end
+function VR.file(n) return DIR .. 'vorseals_' .. n .. '.txt' end
+function VR.load(n)
+    if VR.name == n then return VR.t end
+    VR.name, VR.t = n, {}
+    local f = io.open(VR.file(n), 'r')
+    if f then
+        for l in f:lines() do local k, v = l:match('^([%w_]+)=(%d+)'); if k then VR.t[k] = tonumber(v) end end
+        f:close()
     end
-    if VR.want then VR.pics = VR.pics + 1; vr_note('pic'); windower.send_command('screenshot png') end
+    return VR.t
+end
+function VR.status(n)
+    local t = VR.load(n)
+    if not (t.at_npc or t.at_book) then return nil end
+    local o = {tiers = t.at_npc and {} or nil}
+    for _, k in ipairs(VR.nums) do o[k] = t[k] end
+    for _, k in ipairs(VR.order) do if o.tiers then o.tiers[k] = t['t_' .. k] or 0 end end
+    return o
+end
+function VR.learn(name, d)   -- what the first answer says; true when it was one of the two
+    local p = windower.ffxi.get_player()
+    if not p or #d < 0x28 then return end
+    local t, new = VR.load(p.name), {}
+    if name == 'Register of Deeds' then
+        local dragons = vr_num(d, 21, 4)
+        new = {beads = vr_num(d, 9, 2), nms = vr_num(d, 11, 2), kills = vr_num(d, 17, 4), azi = dragons % 1024,
+               naga = math.floor(dragons / 1024) % 1024, quetz = math.floor(dragons / 1048576) % 1024, at_book = os.time()}
+        if new.kills < new.nms or new.kills > 9999999 then vr_note('not understood'); return end
+    elseif ELVO[name] then
+        new = {silt = vr_num(d, 13, 4), at_npc = os.time()}
+        for i, k in ipairs(VR.order) do
+            local b = d:byte(25 + math.floor((i - 1) / 2)) or 0
+            new['t_' .. k] = i % 2 == 1 and b % 16 or math.floor(b / 16)
+            if new['t_' .. k] > 11 then vr_note('not understood'); return end
+        end
+        if new.silt > 999999999 then vr_note('not understood'); return end
+    else return end
+    if new.at_book then   -- the dragon totals of the Farm DI card, exact
+        dr_load(p.name)
+        for i, k in ipairs({'azi', 'naga', 'quetz'}) do DR.t[ORDER[i]] = {total = new[k], at = new.at_book, since = 0} end
+        dr_save()
+    end
+    for k, v in pairs(new) do t[k] = v end
+    local f = io.open(VR.file(p.name), 'w')
+    if f then
+        for k, v in pairs(t) do f:write(k .. '=' .. string.format('%d', v) .. '\n') end
+        f:close()
+    end
+    return true
+end
+function VR.w2(n) return string.char(n % 256, math.floor(n / 256) % 256) end
+function VR.w4(n) return VR.w2(n % 65536) .. VR.w2(math.floor(n / 65536)) end
+function VR.ask(m)
+    VR.wait = {id = m.id, index = m.index, name = m.name, at = os.clock()}
+    windower.packets.inject_outgoing(0x01A, string.char(0x1A, 0x0E, 0, 0) .. VR.w4(m.id) .. VR.w2(m.index) .. ('\0'):rep(18))
+end
+windower.register_event('incoming chunk', function(id, data, _, injected)
+    if (id ~= 0x034 and id ~= 0x032 and id ~= 0x033) or injected then return end
+    local w = VR.wait
+    if w and vr_num(data, 5, 4) == w.id and os.clock() - w.at < 12 then   -- the answer to our own question
+        VR.wait, VR.tries = nil, 0
+        local at = id == 0x034 and 41 or 9   -- index, zone, menu
+        local ok = id == 0x034 and VR.learn(w.name, data)
+        windower.packets.inject_outgoing(0x05B, string.char(0x5B, 0x0A, 0, 0) .. data:sub(5, 8) .. string.char(0, 0, 0, 0x40) ..
+            VR.w2(w.index) .. '\0\0' .. data:sub(id == 0x034 and at + 2 or 11, id == 0x034 and at + 3 or 12) .. data:sub(id == 0x034 and at + 4 or 13, id == 0x034 and at + 5 or 14))
+        VR.done[w.name] = os.clock()
+        if VR.loud then VR.say('vorseals: ' .. w.name .. (ok and ' read.' or ' answered, but not as expected (nothing kept).')) end
+        return true   -- no menu
+    end
+    if id ~= 0x034 then return end
+    local m = windower.ffxi.get_mob_by_index(vr_num(data, 41, 2))
+    local z = windower.ffxi.get_info()
+    if m and z and VR.zones[z.zone] and (ELVO[m.name] or m.name == 'Register of Deeds') and VR.learn(m.name, data) then VR.done[m.name] = os.clock() end
+end)
+windower.register_event('outgoing chunk', function(id, data, _, injected)
+    -- you click something yourself: that answer is yours
+    if id == 0x01A and not injected and VR.wait and vr_num(data, 11, 2) == 0 then VR.wait = nil end
+end)
+VR.done = {}
+windower.register_event('zone change', function() VR.done, VR.wait, VR.tries, VR.next, VR.loud = {}, nil, 0, os.clock() + 10, nil end)
+function VR.tick(now)
+    if now < VR.next then return end
+    VR.next = now + 1
+    local z = windower.ffxi.get_info()
+    if not (z and VR.zones[z.zone]) then return end
+    if VR.wait then
+        if now - VR.wait.at < 12 then return end
+        VR.wait, VR.tries, VR.next = nil, VR.tries + 1, now + 30
+        if VR.loud then VR.say('vorseals: no answer.') end
+        return
+    end
+    if VR.tries >= 3 and not VR.loud then return end
+    local p, me = windower.ffxi.get_player(), windower.ffxi.get_mob_by_target('me')
+    if not (p and me) then return end
+    local still = VR.x == me.x and VR.y == me.y
+    VR.x, VR.y = me.x, me.y
+    if not still or p.status ~= 0 or z.menu_open or Z.step then return end
+    for _, n in ipairs({'Register of Deeds', 'Affi', 'Dremi', 'Shiftrix'}) do
+        if not VR.done[n] or now - VR.done[n] > 600 then
+            local m = windower.ffxi.get_mob_by_name(n)
+            if m and m.id and m.index and m.valid_target ~= false and (m.distance or 999) < 30 then VR.ask(m); return end
+        end
+    end
+    if VR.loud then VR.loud = nil end
 end
 windower.register_event('prerender', function() VR.tick(os.clock()) end)
 local function dr_status(name)
@@ -969,6 +1074,7 @@ local function build_status()
     S.dps = dps_now(p.name)
     S.totals = TOT
     S.dragons = dr_status(p.name)   -- v1.5.1
+    S.vorseals = VR.status(p.name)   -- v1.23.0
     S.gear, S.ffxi_path = gear_status(p.status), windower.ffxi_path   -- v1.6.0
     S.aa, S.gear_at = B.aa, M.at
     S.visitant_end = visitant_end(p)   -- v1.3.1
@@ -1850,6 +1956,13 @@ windower.register_event('addon command', function(cmd, a1, a2, ...)   -- not "ar
     end
     if cmd == 'gear' then
         if (a1 or ''):lower() == 'move' then M.move(a2) end
+        return
+    end
+    if cmd == 'vorseals' then   -- read them now, if they are in reach
+        VR.done, VR.tries, VR.next, VR.loud = {}, 0, 0, true
+        local t = VR.status(me_name() or '')
+        say(t and string.format('vorseals: %s kills, %s NMs; Azi Dahaka %s, Naga Raja %s, Quetzalcoatl %s; silt %s, beads %s.', tostring(t.kills or '?'), tostring(t.nms or '?'), tostring(t.azi or '?'), tostring(t.naga or '?'), tostring(t.quetz or '?'), tostring(t.silt or '?'), tostring(t.beads or '?'))
+            or 'vorseals: nothing read yet. Stand next to Affi, Dremi or Shiftrix.')
         return
     end
     if cmd == 'here' then U.here(a1, a2, ...)   -- an addon's answer to U.ask
