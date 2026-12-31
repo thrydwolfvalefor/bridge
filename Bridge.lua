@@ -147,10 +147,11 @@ carry on by itself).
   v1.27.0  Bot: Update Addons installs the addons that aren't on the PC.
   v1.27.1  Bot: Update Addons also replaces addons too old to update themselves.
   v1.28.0  Domain Points (held, today) and the charges on Emporox's Ring in the status.
+  v1.28.1  Bot: Emp Ring says No for a character without it.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.28.0'
+_addon.version = '1.28.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -926,7 +927,7 @@ function VR.ring(items)
                 local it = t[i]
                 if type(it) == 'table' and it.id == 28470 then
                     local c = type(it.extdata) == 'string' and it.extdata:byte(2)
-                    return c and c <= 3 and c or nil
+                    return c and c <= 3 and c or -1
                 end
             end
         end

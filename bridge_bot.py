@@ -1242,8 +1242,8 @@ def bags_party(s, cfg):
         return None if n is None else 'Yes' if n else 'No'
     left = [('Inv', s.get('inventory')), ('Prism', s.get('prism_powder')), ('Oil', s.get('silent_oil')),
             ('Curry', s.get('red_curry')), ('RR III', yes(s.get('reraise3'))), ('Warp', yes(s.get('instant_warp')))]
-    if s.get('emp_ring') is not None:
-        left.append(('Emp Ring', '%d/3' % s['emp_ring']))
+    ring = s.get('emp_ring')   # None: doesn't have one; -1: has it, but the charges can't be read
+    left.append(('Emp Ring', 'No' if ring is None else '%d/3' % ring if ring >= 0 else '?'))
     if cfg['show_gil']:
         left.append(('Gil', '{:,}'.format(int(s.get('gil') or 0))))
     left = ['%-6s %s' % (k, '-' if v is None else v) for k, v in left]
