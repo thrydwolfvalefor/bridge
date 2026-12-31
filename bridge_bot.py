@@ -61,32 +61,32 @@ FRIENDS = ['Mythrandiir', 'Vayne', 'Scracheebrat']   # MuleLogger is not theirs
 # "row": one row of the card for each category.
 BUTTONS = [
     # fighting
+    {'label': 'Farm Tomb', 'style': 'green', 'farm': 'tomb', 'row': 0},
     {'label': 'Farm DI', 'style': 'green', 'farm': 'di', 'row': 0},
     {'label': 'Restart farm', 'style': 'green', 'commands': ['bridge farm {farm}'], 'row': 0},
     {'label': 'AA fight', 'style': 'green', 'farm': 'fight', 'row': 0},
     {'label': 'AA stop', 'style': 'red', 'commands': ['aa stop'], 'row': 0},
-    {'label': 'AA reload', 'style': 'grey', 'commands': ['lua r autoattack'], 'row': 0},
-    # the character
+    # the character (blue: this row and the start of the next)
+    {'label': 'Home', 'style': 'blue', 'farm': 'home', 'row': 1},
     {'label': 'Inventory', 'style': 'blue', 'show': 'inventory', 'row': 1},
     {'label': 'Gear', 'style': 'blue', 'show': 'gear', 'row': 1},
     {'label': 'Party & buffs', 'style': 'blue', 'show': 'party', 'row': 1},
     {'label': 'Stock Up', 'style': 'blue', 'farm': 'stockup', 'row': 1},
-    {'label': 'Home', 'style': 'blue', 'farm': 'home', 'row': 1},
+    {'label': 'Vorseals', 'style': 'blue', 'show': 'vorseals', 'row': 2},
+    {'label': 'Friends', 'style': 'blue', 'show': 'friends', 'row': 2},
     # garden and mules
     {'label': 'GH full', 'style': 'green', 'commands': ['gh full'], 'row': 2},
     {'label': 'ML smart', 'style': 'green', 'commands': ['ml smart'], 'not_on': FRIENDS, 'row': 2},
     {'label': 'ML login', 'style': 'green', 'commands': ['ml login'], 'not_on': FRIENDS, 'row': 2},
-    # everyone
-    {'label': 'Friends', 'style': 'blue', 'show': 'friends', 'row': 2},
     # Bridge and the PC
-    {'label': 'Mute 1 hour', 'style': 'grey', 'show': 'mute', 'row': 2},
     {'label': 'Command…', 'style': 'grey', 'edit': '', 'row': 3},
     {'label': 'Screenshot', 'style': 'grey', 'show': 'screen', 'row': 3},
     {'label': 'New portrait', 'style': 'grey', 'show': 'portrait', 'row': 3},
-    {'label': 'Update Addons', 'style': 'grey', 'show': 'update', 'row': 3},
-    {'label': 'Shutdown', 'style': 'red', 'show': 'shutdown', 'row': 3},
-    {'label': 'Vorseals', 'style': 'blue', 'show': 'vorseals', 'row': 4},
-    {'label': 'Unstick', 'style': 'grey', 'show': 'unstick', 'row': 4},
+    {'label': 'Mute 1 hour', 'style': 'grey', 'show': 'mute', 'row': 3},
+    {'label': 'Unstick', 'style': 'grey', 'show': 'unstick', 'row': 3},
+    {'label': 'AA reload', 'style': 'grey', 'commands': ['lua r autoattack'], 'row': 4},
+    {'label': 'Update Addons', 'style': 'grey', 'show': 'update', 'row': 4},
+    {'label': 'Shutdown', 'style': 'red', 'show': 'shutdown', 'row': 4},
 ]
 DEFAULTS = {
     'token': '', 'channel': 'ffxi-bridge', 'characters': [],
@@ -705,7 +705,7 @@ DI = ('di', 'bead', 'beads')
 def farming(a):
     """The name of an aa farm that isn't a pop-item farm."""
     w = str(a.get('what') or '')
-    return 'Domain Invasion' if w.lower() in DI else w
+    return 'Domain Invasion' if w.lower() in DI else 'Tomb bats' if w == 'tomb' else w
 
 
 def farm_title(f):
@@ -2152,7 +2152,7 @@ class Watcher:
                 what = a.get('what')
                 txt = 'farming ' + farming(a) if a['mode'] == 'farm' else doing(a) + ((
                     ' ' if str(what).startswith('with ') else ', hunting ') + what if what else '')
-                say('start', ('🐉 **%s** started %s, in %s now. Good hunting, kupo!' if a['mode'] == 'farm' else
+                say('start', (('🦇' if a.get('what') == 'tomb' else '🐉') + ' **%s** started %s, in %s now. Good hunting, kupo!' if a['mode'] == 'farm' else
                               '⚔️ **%s** started %s in %s. Let the EP flow, kupo!') % (n, txt[:200], zone), True)
             fl.update(aa=key, aa_last=a.get('since'), beads=a.get('beads') or 0)
         elif fl.get('aa') and (idle or not key):
@@ -3113,7 +3113,7 @@ def make_bot(cfg, game):
                         return
                     i = keys.index(act[2:])
                     b = buttons[i]
-                    if (b.get('farm') in ('di', 'stockup', 'fight') or any('{farm}' in c for c in b.get('commands', ()))) and own and name not in own:
+                    if (b.get('farm') in ('di', 'tomb', 'stockup', 'fight') or any('{farm}' in c for c in b.get('commands', ()))) and own and name not in own:
                         await it.response.send_message('%s is not one of your farmers, kupo. If you mean it, type it in Command….' % name, ephemeral=True)
                         return
                     if self.updating and (b.get('farm') or any('{farm}' in c for c in b.get('commands', ()))):
@@ -3125,7 +3125,9 @@ def make_bot(cfg, game):
                     elif b.get('show') == 'party':
                         await self.party_status(it, name)
                     elif b.get('farm') == 'di':
-                        await self.farm_di(it, name, i, yes)
+                        await self.start_farm(it, name, i, yes, 'aa farm beads', 'Domain Invasion', 'DI')
+                    elif b.get('farm') == 'tomb':
+                        await self.start_farm(it, name, i, yes, 'aa farm tomb', 'Tomb bats', 'the Tomb')
                     elif b.get('farm') == 'home':
                         await self.leave_farm(it, to, i, yes, 'aa warp', 'warp home')
                     elif b.get('farm') == 'fight':
@@ -4114,22 +4116,25 @@ def make_bot(cfg, game):
                 button('Next %d ▶' % min(left, BAG_PAGE) if left else 'Last page', 'next', 'primary', 3, not left)
             return {'embed': e, 'view': v}
 
-        async def farm_di(self, it, name, i, yes):
-            now, cmd = time.time(), 'aa farm beads'
+        def stop_farm(self, a):
+            return 'aa stop' if a.get('what') == 'tomb' else 'aa farm stop'   # the whole party fights there
+
+        async def start_farm(self, it, name, i, yes, cmd, what, short_):
+            now = time.time()
             s = game.statuses().get(name) or {}
             f, a = farm_info(s, now), s.get('aa') or {}
             pop = bool(f and f['running'] and f['age'] < 90)
             if age(s, now) <= FRESH and (pop or a.get('mode') == 'farm'):
-                if not pop and farming(a) == 'Domain Invasion':
-                    await it.response.send_message('%s is on the Domain Invasion farm already, kupo.' % name, ephemeral=True)
+                on = many(f['item']) if pop and f.get('item') else 'Domain Invasion' if pop and f.get('di') else farming(a) or 'something'
+                if on == what:
+                    await it.response.send_message('%s is on the %s farm already, kupo.' % (name, what), ephemeral=True)
                     return
                 if not yes:
                     v = discord.ui.View(timeout=None)
-                    v.add_item(discord.ui.Button(label='Yes, switch to DI', style=discord.ButtonStyle.danger, custom_id=cid(name, 'y:' + keys[i])))
-                    await it.response.send_message('%s is farming %s. Stop that and farm Domain Invasion?' % (
-                        name, many(f['item']) if pop and f.get('item') else farming(a) or 'something'), view=v, ephemeral=True)
+                    v.add_item(discord.ui.Button(label='Yes, switch to ' + short_, style=discord.ButtonStyle.danger, custom_id=cid(name, 'y:' + keys[i])))
+                    await it.response.send_message('%s is farming %s. Stop that and farm %s?' % (name, on, what), view=v, ephemeral=True)
                     return
-                await self.run_commands(it, name, ['aa farm stop', 'wait 3', cmd])
+                await self.run_commands(it, name, [self.stop_farm(a), 'wait 3', cmd])
                 return
             await self.run_commands(it, name, [cmd])
 
@@ -4159,7 +4164,7 @@ def make_bot(cfg, game):
                     await it.response.send_message('%s is farming %s. Stop that and %s?' % (
                         name, many(f['item']) if pop and f.get('item') else farming(a) or 'something', what), view=v, ephemeral=True)
                     return
-                await self.run_commands(it, name, ['aa farm stop', 'wait 3', cmd])
+                await self.run_commands(it, name, [self.stop_farm(a), 'wait 3', cmd])
                 return
             await self.run_commands(it, name, [cmd])
 

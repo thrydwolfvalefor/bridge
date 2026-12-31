@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.29.0**
+Current version: **1.30.0**
 
 ## Install
 
@@ -74,7 +74,9 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons, a row for each category: fighting (Farm DI, Restart farm, AA fight, AA stop, AA reload), the character (Inventory, Gear, Party & buffs, Stock Up, Home), garden and mules (GH full, ML smart, ML login, Friends, Mute 1 hour), and Bridge and the PC (Command…, Screenshot, New portrait, Update Addons and Shutdown). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons, a row for each category: fighting (Farm Tomb, Farm DI, Restart farm, AA fight, AA stop), the character (Home, Inventory, Gear, Party & buffs, Stock Up, Vorseals, Friends), garden and mules (GH full, ML smart, ML login), and Bridge and the PC (Command…, Screenshot, New portrait, Mute 1 hour, Unstick, AA reload, Update Addons and Shutdown). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+
+**Farm Tomb** starts AutoAttack's Master Level farm in King Ranperre's Tomb (`aa farm tomb`, AutoAttack 9.61 or newer). Press it on the party leader's card: the whole party stocks up, goes to the bats, gets the Level Sync and fights.
 
 **Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm beads`). If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads` do the same. While that farm runs, the card also shows your dragon totals, once an NPC has told you them: ask for your totals while Bridge is loaded. They are kept in `data/dragons_<Character>.txt`, and kills after that talk show as +N.
 

@@ -152,10 +152,12 @@ carry on by itself).
   v1.28.3  Bot: Domain Points: 980 (today: 0/100).
   v1.29.0  Hears where the Domain Invasion dragon is and when it was killed (Unity chat, or the kill
            itself); the bot posts it in #aa-learnings and every PC's card shows the newest.
+  v1.30.0  Bot: Farm Tomb (aa farm tomb) is the first button; Home, Vorseals and Friends are with the
+           other blue ones. The card knows the Tomb farm, and it starts again after an update.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.29.0'
+_addon.version = '1.30.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -548,6 +550,21 @@ local AA_STOP = {'PARTY: STOP:', 'LOW HP STOP', 'main loop died 5 times', 'You w
                  'FIGHT mode off', 'fight mode off', 'farm beads stopped'}
 local function aa_heard(s)
     if not (s:find('[AA]', 1, true) or s:find('[AutoAttack]', 1, true)) then return end
+    -- v1.30.0: aa farm tomb: the party's aa fight and aa stop between two camps belong to it
+    if s:find(': farm tomb -- you lead', 1, true) or s:find(': farm tomb is running (', 1, true) then
+        if not (B.aa and B.aa.what == 'tomb') then B.aa = {mode = 'farm', what = 'tomb', since = os.time()} end
+        return
+    end
+    if B.aa and B.aa.what == 'tomb' then
+        for _, x in ipairs({'farm tomb stopped', 'not downstairs after 30 min', 'no camps known yet', ' loaded -- Zone:'}) do
+            if s:find(x, 1, true) then B.aa = nil; return end
+        end
+        for _, x in ipairs({'waiting for ', 'the party: stock up', 'camp at (', 'no open camp', 'no bats here', 'the camp is not ours', '-- Level Sync to '}) do
+            if s:find(x, 1, true) then B.aa.note = (s:match('%[AA%]%s*%a+: (.+)$') or ''):gsub(' %(aa farm tomb join.*', ''):sub(1, 160); return end
+        end
+        if s:find('PARTY: ', 1, true) or s:find('Auto-attack loop starting', 1, true) or s:find('IGHT mode off', 1, true)
+            or s:find('fight mode off', 1, true) or s:find('stopping auto-attack', 1, true) then return end
+    end
     for _, x in ipairs(AA_STOP) do if s:find(x, 1, true) then B.aa = nil; return end end
     -- v1.4.0: aa farm beads: "+603 escha beads -- 1206 from 2 dragons (1800/h)." and what it is up to
     local n, d, h = s:match('escha beads %-%- (%d+) from (%d+) dragons? %((%d+)/h%)')
@@ -1969,7 +1986,7 @@ function R.heard(s)
     if not R.listen or not s:find('[AA]', 1, true) then return end
     local l = s:lower()
     if (l:find('farm', 1, true) or l:find('plan for', 1, true)) and not l:find('stopped', 1, true) then
-        R.ack = l:find('already running', 1, true) and 'on' or 'new'
+        R.ack = (l:find('already running', 1, true) or l:find('farm tomb is running', 1, true)) and 'on' or 'new'
     end
 end
 R.load()
