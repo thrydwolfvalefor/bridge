@@ -156,10 +156,13 @@ carry on by itself).
            other blue ones. The card knows the Tomb farm, and it starts again after an update.
   v1.31.0  Bot: Home, Stock Up and Invite for each friend on the Friends page; no Party & buffs button.
   v1.32.0  Domain Invasion: every Unity chat notice is its own post in #aa-learnings, with the spot on the map.
+  v1.33.0  Less work every 5 s (all bags are gone through twice a minute, not each time); the Escha packet
+           recorder is gone, its job is done. Bot: tidies old copies and logs when it starts, says when Escha
+           Beads are full.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.32.0'
+_addon.version = '1.33.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -561,8 +564,10 @@ local function aa_heard(s)
         for _, x in ipairs({'farm tomb stopped', 'not downstairs after 30 min', 'no camps known yet', ' loaded -- Zone:'}) do
             if s:find(x, 1, true) then B.aa = nil; return end
         end
-        for _, x in ipairs({'waiting for ', 'the party: stock up', 'camp at (', 'no open camp', 'no bats here', 'the camp is not ours', '-- Level Sync to '}) do
-            if s:find(x, 1, true) then B.aa.note = (s:match('%[AA%]%s*%a+: (.+)$') or ''):gsub(' %(aa farm tomb join.*', ''):sub(1, 160); return end
+        local note = s:match('^%W*%[AA%]%s*' .. (me_name() or '') .. ': (.+)$')   -- its own lines, not a party member's
+        if note and not note:match('^lean:') and not note:match('^farm ') and not note:find('stopped', 1, true) then
+            B.aa.note = note:gsub(' %(aa farm tomb join.*', ''):sub(1, 160)
+            return
         end
         if s:find('PARTY: ', 1, true) or s:find('Auto-attack loop starting', 1, true) or s:find('IGHT mode off', 1, true)
             or s:find('fight mode off', 1, true) or s:find('stopping auto-attack', 1, true) then return end
@@ -649,8 +654,7 @@ end
 -- ---------------------------------------------------------------------------
 -- v1.5.1: Domain Invasion dragon totals, only as an NPC states them: in a conversation, a line
 -- with one dragon, one number and a word that makes it a count. Everything an NPC says with a
--- dragon's name in it (and the menu data of the three Elvorseal NPCs) also goes to
--- data/dragons_<character>_raw.txt, to check the wording. Kills since that talk are counted
+-- dragon's name in it is looked at. Kills since that talk are counted
 -- apart: an "Overall evaluation" and then escha beads, in the dragon's zone.
 -- ---------------------------------------------------------------------------
 local DRAGON = {[288] = 'Azi Dahaka', [289] = 'Naga Raja', [291] = 'Quetzalcoatl'}
@@ -658,7 +662,7 @@ local ORDER = {'Azi Dahaka', 'Naga Raja', 'Quetzalcoatl'}
 local ELVO = {['Affi'] = true, ['Dremi'] = true, ['Shiftrix'] = true}
 local COUNTS = {'defeat', 'vanquish', 'slain', 'slay', 'felled', 'conquer', 'victor', 'triumph', 'total', 'tally', 'kill', ' times'}
 local NOT_COUNTS = {'minute', 'hour', 'second', 'level', 'point', 'evaluation', 'bead', 'silt', '%%'}
-local DR = {t = {}, raw = {}, raw_n = 0, talk = -99}
+local DR = {t = {}, talk = -99}
 local function dr_save()
     local f = DR.name and io.open(DIR .. 'dragons_' .. DR.name .. '.txt', 'w')
     if not f then return end
@@ -671,7 +675,7 @@ local function dr_save()
 end
 local function dr_load(name)
     if DR.name == name then return end
-    DR.name, DR.t, DR.raw, DR.raw_n = name, {}, {}, 0
+    DR.name, DR.t = name, {}
     local f = io.open(DIR .. 'dragons_' .. name .. '.txt', 'r')
     if not f then return end
     for l in f:lines() do
@@ -680,13 +684,6 @@ local function dr_load(name)
         if d then DR.t[d] = {total = n >= 0 and n or nil, at = tonumber(at), since = tonumber(since)} end
     end
     f:close()
-end
-local function dr_raw(s)
-    if DR.raw[s] or DR.raw_n >= 300 or not DR.name then return end
-    DR.raw[s], DR.raw_n = true, DR.raw_n + 1
-    local t = windower.ffxi.get_mob_by_target('t')
-    local f = io.open(DIR .. 'dragons_' .. DR.name .. '_raw.txt', 'a')
-    if f then f:write(os.date('%Y-%m-%d %H:%M:%S ') .. '[' .. tostring(t and t.name or '?') .. '] ' .. s .. '\n'); f:close() end
 end
 local function dr_line(l)   -- one line or sentence -> dragon, count
     local dragon
@@ -725,77 +722,14 @@ local function dr_heard(text, s)
     text = tostring(text):gsub('[\30\31\127].', '')
     for l in text:gsub('[\7\r]', '\n'):gsub('([%.!%?]) ', '%1\n'):gmatch('[^\n]+') do
         l = l:gsub('[%z\1-\31\127]', '')
-        for _, d in ipairs(ORDER) do if l:find(d, 1, true) then dr_raw(l); break end end
         local d, n = dr_line(l)
         if d then DR.t[d] = {total = n, at = os.time(), since = 0}; got = true end
     end
     if got then dr_save() end
 end
+local VR = {next = 0, tries = 0, zones = {[288] = true, [289] = true, [291] = true}}
 windower.register_event('incoming chunk', function(id, data)
-    if id ~= 0x034 and id ~= 0x05C then return end
-    local t = windower.ffxi.get_mob_by_target('t')
-    if not (t and ELVO[t.name]) then return end
-    local h = data:sub(5, 60):gsub('.', function(c) return string.format('%02X', c:byte()) end)
-    dr_raw(string.format('packet 0x%03X %s', id, h))
-end)
--- v1.18.3: everything the Escha NPCs say and send, whole, to learn how the vorseals are in it.
--- v1.22.1: every NPC and book in the three Escha zones, also the talk you start (0x01A), where it stands,
--- and messages with numbers in them (0x02A).
-local VR = {last = -99, next = 0, tries = 0, zones = {[288] = true, [289] = true, [291] = true},
-    ins = {[0x027] = true, [0x02A] = true, [0x032] = true, [0x033] = true, [0x034] = true, [0x036] = true, [0x052] = true, [0x053] = true, [0x05C] = true, [0x118] = true}}
-local function vr_note(what)
-    local p = windower.ffxi.get_player()
-    if not p or VR.full then return end
-    local f = io.open(DIR .. 'vorseals_' .. p.name .. '_raw.txt', 'a')
-    if not f then return end
-    if (f:seek('end') or 0) > 3000000 then VR.full = true
-    else
-        local z = windower.ffxi.get_info()
-        f:write(string.format('%s z%s [%s] %s\n', os.date('%Y-%m-%d %H:%M:%S'), tostring(z and z.zone), VR.who or '?', what))
-    end
-    f:close()
-end
-local function vr_hex(d) return (d:sub(5):gsub('.', function(c) return string.format('%02X', c:byte()) end)) end
-function VR.meet(i)   -- the NPC or book with that index: is it one to listen to?
-    local z = windower.ffxi.get_info()
-    local m = i and i > 0 and windower.ffxi.get_mob_by_index(i)
-    if not (m and z and VR.zones[z.zone]) or m.spawn_type == 16 then VR.who = nil; return end
-    if not m.name or m.name:gsub('%s', '') == '' then m.name = '#' .. i end
-    if VR.who ~= m.name then
-        VR.who = m.name
-        vr_note(string.format('npc id=%s index=%d x=%.2f y=%.2f z=%.2f away=%.2f', tostring(m.id), i, m.x or 0, m.y or 0, m.z or 0, math.sqrt(m.distance or 0)))
-    end
-    VR.last = os.clock()
-end
-windower.register_event('incoming chunk', function(id, data)
-    if not VR.ins[id] or VR.wait and id ~= 0x118 then return end
-    if id == 0x118 then   -- the currencies: silt and beads
-        if #data >= 0x50 then VR.money(data) end
-        if data:byte(0x4D) and os.clock() - VR.last < 300 then vr_note('in 0x118 ' .. vr_hex(data)) end
-        return
-    end
-    if id == 0x032 or id == 0x033 or id == 0x034 then
-        local i = data:byte(id == 0x034 and 0x29 or 9)
-        local h = data:byte(id == 0x034 and 0x2A or 10)
-        VR.meet(i and h and i + h * 256)
-    end
-    if not VR.who or os.clock() - VR.last > 60 then return end
-    if id ~= 0x02A and id ~= 0x027 then VR.last = os.clock() end
-    vr_note(string.format('in 0x%03X %s', id, vr_hex(data)))
-end)
-windower.register_event('outgoing chunk', function(id, data, _, injected)
-    if injected then return end
-    if id == 0x01A and data:byte(12) and data:byte(11) + data:byte(12) * 256 == 0 then VR.meet(data:byte(9) + data:byte(10) * 256) end
-    if (id == 0x01A or id == 0x05B or id == 0x05C) and VR.who and os.clock() - VR.last < 60 then
-        VR.last = os.clock()
-        vr_note(string.format('out 0x%03X %s', id, vr_hex(data)))
-    end
-end)
-windower.register_event('incoming text', function(text)
-    if not VR.who or os.clock() - VR.last > 120 then return end
-    local p = windower.ffxi.get_player()
-    local s = tostring(text or ''):gsub('[\30\31\127].', ''):gsub('[%z\1-\31\127]', ' ')
-    if p and (p.status == 4 or os.clock() - VR.last < 8) and not s:find('[AA]', 1, true) and not s:find('[Bridge]', 1, true) then vr_note('text ' .. s) end
+    if id == 0x118 and #data >= 0x50 then VR.money(data) end   -- the currencies: silt and beads
 end)
 -- v1.23.0: read them without a menu. The first answer (0x034) holds everything: the Register of Deeds
 -- the kills, Affi / Dremi / Shiftrix the silt and the tiers bought (half a byte each, in this order).
@@ -880,15 +814,15 @@ function VR.learn(name, d)   -- what the first answer says; true when it was one
                naga = math.floor(dragons / 1024) % 1024, quetz = math.floor(dragons / 1048576) % 1024, mireu = vr_num(d, 29, 4), at_book = os.time()}
         local z = windower.ffxi.get_info()
         if z and z.zone then new['nm_' .. z.zone] = vr_num(d, 13, 4) end   -- the NMs of this zone, one bit each
-        if new.kills < new.nms or new.kills > 9999999 then vr_note('not understood'); return end
+        if new.kills < new.nms or new.kills > 9999999 then return end
     elseif ELVO[name] then
         new = {silt = vr_num(d, 13, 4), at_npc = os.time()}
         for i, k in ipairs(VR.order) do
             local b = d:byte(25 + math.floor((i - 1) / 2)) or 0
             new['t_' .. k] = i % 2 == 1 and b % 16 or math.floor(b / 16)
-            if new['t_' .. k] > 11 then vr_note('not understood'); return end
+            if new['t_' .. k] > 11 then return end
         end
-        if new.silt > 999999999 then vr_note('not understood'); return end
+        if new.silt > 999999999 then return end
     else return end
     if new.at_book then   -- the dragon totals of the Farm DI card, exact
         dr_load(p.name)
@@ -1036,7 +970,7 @@ function VR.unlocks(d)
         if f then
             local l = {}
             for _, k in ipairs(VR.order) do l[#l + 1] = k .. ' ' .. tostring(VR.t['t_' .. k]) end
-            f:write(string.format('%s %d %s bought: %s\n', os.date('%Y-%m-%d %H:%M:%S'), new.u_all, vr_hex(d:sub(5)), table.concat(l, ', '))); f:close()
+            f:write(string.format('%s %d %s bought: %s\n', os.date('%Y-%m-%d %H:%M:%S'), new.u_all, (d:sub(9):gsub('.', function(c) return string.format('%02X', c:byte()) end)), table.concat(l, ', '))); f:close()
         end
     end
     VR.keep(n, new)
@@ -1334,13 +1268,27 @@ function id_list_all(t)   -- the worn ones too
     for k, id in ipairs(order) do order[k] = id .. ':' .. n[id] end
     return table.concat(order, ',')
 end
+-- v1.33.0: get_items() builds a table for every slot of all 16 bags. That is needed twice a minute, for the
+-- ring; in between only the inventory, the treasure pool and the gil are asked for.
+function M.items()
+    local now, get = os.clock(), windower.ffxi.get_items
+    if M.ring_t and now - M.ring_t < 30 then
+        local inv, pool, gil = get(0), get('treasure'), get('gil')
+        if type(inv) == 'table' and inv.max and type(pool) == 'table' and type(gil) == 'number' then
+            return {inventory = inv, treasure = pool, gil = gil, ring = M.ring}
+        end
+    end
+    local all = get() or {}
+    M.ring, M.ring_t = VR.ring(all), now
+    return {inventory = all.inventory, treasure = all.treasure, gil = all.gil, ring = M.ring}
+end
 local function build_status()
     local p = windower.ffxi.get_player()
     if not p then return nil end
     local info = windower.ffxi.get_info() or {}
     local me = windower.ffxi.get_mob_by_target('me')
     local t = windower.ffxi.get_mob_by_target('t')
-    local items = windower.ffxi.get_items() or {}
+    local items = M.items()
     local z = info.zone and res.zones[info.zone]
     local S = {
         updated = os.time(),
@@ -1385,7 +1333,7 @@ local function build_status()
     S.totals = TOT
     S.dragons = dr_status(p.name)   -- v1.5.1
     S.vorseals = VR.status(p.name)   -- v1.23.0
-    S.domain, S.emp_ring = VR.dp_status(p.name), VR.ring(items)   -- v1.28.0
+    S.domain, S.emp_ring = VR.dp_status(p.name), items.ring   -- v1.28.0
     S.di, S.world = VR.di, VR.world(info.server)   -- v1.29.0
     S.gear, S.ffxi_path = gear_status(p.status), windower.ffxi_path   -- v1.6.0
     S.aa, S.gear_at = B.aa, M.at

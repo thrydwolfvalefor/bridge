@@ -11,6 +11,7 @@ with one bot (same token) or a bot each: a button is answered only by the PC tha
 """
 import asyncio
 import getpass
+import glob
 import hashlib
 import importlib
 import importlib.util
@@ -94,7 +95,7 @@ DEFAULTS = {
     'allowed_users': [],    # Discord user IDs that may press buttons, besides the bot's owner
     'owner_allowed': True,  # the bot's owner may press buttons / gets the alerts
     'alerts': True, 'alerts_off': [],   # kinds you don't want: start, item, idle, gone, back, dead, full, stop,
-                                          # visitant, tell, drop, stuck, ep, low, reraise, party, plate, gear, vorseal
+                                          # visitant, tell, drop, stuck, ep, low, reraise, party, plate, gear, vorseal, beads
     'alerts_silent': ['start', 'item', 'back', 'low', 'plate'],   # these come without a sound
     'low': {'prism_powder': 12, 'silent_oil': 12, 'red_curry': 4},   # "low" alert: this many or fewer left
     'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
@@ -1097,7 +1098,7 @@ def vorseal_line(v, dragons=()):
     if v.get('tiers'):
         ready = sum(up - have for _, have, up in vorseal_todo(n)) + (vorseal_up(n)[1] or 0)
         l.append('🌀 Vorseals: %d/%d (%s) · silt %s/1B%s' % (sum(v['tiers'].values()), sum(VR_MAX.values()), '**%d ready**' % ready if ready else 'none ready',
-                                                       short(v.get('silt') or 0), ' · beads %s/50k' % short(v['beads']) if v.get('beads') is not None else ''))
+                                                       short(v.get('silt') or 0), ' · beads %s' % ('**50k (full)**' if v['beads'] >= CAPS['beads'] else short(v['beads']) + '/50k') if v.get('beads') is not None else ''))
     if v.get('at_book'):
         l.append('⚔️ Escha: %s mobs · %s NMs · 🐉 Azi %d · Naga %d · Quetz %d' % (format(v.get('kills') or 0, ','), format(v.get('nms') or 0, ','), n['azi'], n['naga'], n['quetz']))
     return '\n'.join(l)
@@ -2193,6 +2194,11 @@ class Watcher:
             fl.update(zone=s.get('zone'), zoned=now)
         zoned = now - fl['zoned']
 
+        # Escha Beads: at 50,000 the game keeps no more, and a dragon gives about 1,000
+        have = (s.get('vorseals') or {}).get('beads')
+        if have is not None and (live and f.get('di') or a.get('what') == 'beads'):
+            once('beads', 'beads', have >= CAPS['beads'], "📿 **%s** has 50,000 Escha Beads, the most there can be. The ones from the next dragons are lost until you spend some, kupo!" % n)
+
         # a farm that says it runs, and nothing comes of it
         if farm:
             lines = ' '.join((f or {}).get('lines') or [])
@@ -3193,7 +3199,8 @@ def make_bot(cfg, game):
                         # a farm is this character's own: never started on a mule
                         await self.run_commands(it, name if any('{farm}' in c for c in b['commands']) else to, b['commands'])
             except discord.HTTPException as e:
-                log.warning('button: %s', e)
+                if e.code != 10008:   # its answer was dismissed, or replaced by a newer one
+                    log.warning('button: %s', e)
 
         # --- pictures ---
         def pic(self, name, s):
@@ -4277,6 +4284,39 @@ def make_bot(cfg, game):
     return Bot()
 
 
+def tidy_files(root, data, keep=5, most=300000, left=100000):
+    """v1.33.0: what only grows. Bridge's own copies of itself from before an update: the newest 5 stay; the
+    answers, tells and drops: the last part stays. Before the bot runs, so nobody is reading them."""
+    n, back = 0, os.path.join(root, 'backups')
+    try:
+        old = [os.path.join(back, x) for x in os.listdir(back) if re.fullmatch(r'v\d+(\.\d+)+', x)]
+    except OSError:
+        old = []
+    for d in sorted(old, key=lambda d: ver_key(os.path.basename(d)[1:]))[:-keep]:
+        shutil.rmtree(d, ignore_errors=True)
+        n += not os.path.exists(d)
+    for p in glob.glob(os.path.join(data, 'out', '*.txt')) + glob.glob(os.path.join(data, 'tells_*.txt')) + glob.glob(os.path.join(data, 'drops_*.txt')):
+        try:
+            if os.path.getsize(p) > most:
+                with open(p, 'rb') as f:
+                    f.seek(-left, 2)
+                    s = f.read().split(b'\n', 1)[-1]
+                with open(p + '.tmp', 'wb') as f:
+                    f.write(s)
+                os.replace(p + '.tmp', p)
+                n += 1
+        except OSError:
+            pass
+    for x in ['vorseals_*_raw.txt', 'dragons_*_raw.txt', 'bot_dragons_*.json', 'vorseal_pics_off.txt', 'zz_menus.png']:   # written by older versions, read by none
+        for p in glob.glob(os.path.join(data, x)):
+            try:
+                os.remove(p)
+                n += 1
+            except OSError:
+                pass
+    return n
+
+
 def main():
     try:
         os.makedirs(DATA, exist_ok=True)
@@ -4320,6 +4360,9 @@ def main():
     import discord
     discord.VoiceClient.warn_nacl = discord.VoiceClient.warn_dave = False   # no voice, no warnings
     cfg = load_config()
+    n = tidy_files(os.path.dirname(os.path.abspath(__file__)), DATA)
+    if n:
+        log.info('Tidied up: %d old copies and logs.', n)
     bot = make_bot(cfg, Game(DATA))
     log.info('Bridge bot on %s: %s', PC, ', '.join(cfg['characters']) or 'no characters set')
     try:
