@@ -145,10 +145,11 @@ carry on by itself).
   v1.26.0  the vorseal reading can't get you stuck in a menu any more: see VR.ask.
   v1.26.1  no vorseal reading while AutoAttack farms or fights: it talks to the same NPCs.
   v1.27.0  Bot: Update Addons installs the addons that aren't on the PC.
+  v1.27.1  Bot: Update Addons also replaces addons too old to update themselves.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.27.0'
+_addon.version = '1.27.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

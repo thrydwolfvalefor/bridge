@@ -21,6 +21,7 @@ import math
 import os
 import platform
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -761,9 +762,24 @@ def missing():
     return [a for a in tracked() if a[0] != 'Bridge' and not os.path.isfile(main_file(a[1]))]
 
 
-def install(name, folder, repo, branch):
-    """Puts an addon that isn't there into Windower's addons folder, from GitHub. Never touches a file that
-    exists. Returns its version; raises OSError or ValueError with the reason when it doesn't work."""
+# the first version of each that can update itself (the same numbers are in Bridge.lua, U.all)
+FROM = {'AutoAttack': '4.62', 'GearSwap': '1.0.14', 'FindAll': '2.0.0', 'GardenHelper': '2.32.0', 'MuleLogger': '2.65.0'}
+
+
+def numbers(v):
+    return tuple(int(x) for x in re.findall(r'\d+', v or ''))
+
+
+def too_old():
+    """The addons on this PC that can't update themselves yet."""
+    return [a for a in tracked() if a[0] in FROM and os.path.isfile(main_file(a[1])) and numbers(installed(a[0], a[1])) < numbers(FROM[a[0]])]
+
+
+def install(name, folder, repo, branch, replace=False):
+    """Puts an addon into Windower's addons folder, from GitHub. Files that exist stay as they are; with replace
+    (one too old to update itself) those its own updater would replace are replaced: what its manifest lists, but
+    nothing in data/. They are copied to backups/ first, and put back when something goes wrong.
+    Returns its version; raises OSError or ValueError with the reason when it doesn't work."""
     repo = 'thrydwolfvalefor/' + repo
     m = re.search(rb'([0-9a-f]{40}) refs/heads/%s\s' % branch.encode(), fetch('https://github.com/%s/info/refs?service=git-upload-pack' % repo, 1000000))
     if not m:
@@ -791,14 +807,46 @@ def install(name, folder, repo, branch):
         p = f.split('/')
         if '..' in p or '' in p or ':' in f or '\\' in f:
             raise ValueError('odd file name: %s' % f)
+    own = set()   # what may be replaced
+    if replace:
+        for l in files.get('manifest.txt', b'').decode('utf-8', 'replace').splitlines():
+            m = re.match(r'\w+=(.+?)\s*$', l)
+            if m and not l.startswith('version='):   # "name size", GearSwap: "size sum name"
+                x = re.match(r'\d+ [0-9a-f]{8} (.+)', m.group(1)) or re.match(r'(.+) \d+$', m.group(1))
+                if x and not x.group(1).lower().startswith('data/'):
+                    own.add(x.group(1))
+        own = {f for f in own if f in files} | {'manifest.txt'} if main in own else set()
+        if not own:
+            raise ValueError('its file list could not be read')
     root = os.path.join(ADDON_DIR, folder)
-    for f in sorted(files, key=lambda f: f == main):   # the addon's own file last: until then it counts as missing
-        p = os.path.join(root, *f.split('/'))
-        if not os.path.exists(p):
+    back = os.path.join(root, 'backups', 'v%s before Bridge %s' % (installed(name, folder) or 'x', time.strftime('%Y-%m-%d %H%M')))
+    saved, new = [], []
+    try:
+        for f in sorted(files, key=lambda f: f == main):   # the addon's own file last: until then it counts as missing
+            p = os.path.join(root, *f.split('/'))
+            there = os.path.exists(p)
+            if there:
+                with open(p, 'rb') as g:
+                    if f not in own or g.read() == files[f]:
+                        continue
+                b = os.path.join(back, *f.split('/'))
+                os.makedirs(os.path.dirname(b), exist_ok=True)
+                shutil.copy2(p, b)
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p + '.new', 'wb') as g:
                 g.write(files[f])
             os.replace(p + '.new', p)
+            if there:
+                saved.append((p, b))
+            else:
+                new.append(p)
+    except OSError:
+        if replace:
+            for p, b in saved:
+                shutil.copy2(b, p)
+            for p in new:
+                os.remove(p)
+        raise
     return v.group(1).decode()
 
 
@@ -3286,19 +3334,22 @@ def make_bot(cfg, game):
                 await it.response.defer(ephemeral=True, thinking=True)
                 log.info('%s (%s) -> %s: update addons', it.user, it.user.id, name)
                 self.watch.quiet[name] = time.time() + 300
-                fresh = []
-                for a in missing():   # not on this PC at all: from GitHub; the game loads them below
+                fresh, reload_ = [], []
+                # not on this PC at all, or from before it could update itself: from GitHub; the game loads them below
+                for a, was in [(a, None) for a in missing()] + [(a, installed(a[0], a[1]) or 'unknown') for a in too_old()]:
                     await it.edit_original_response(content='📥 Installing %s…' % a[0])
                     try:
-                        v = await asyncio.to_thread(install, *a)
-                        fresh.append('%s v%s installed from GitHub' % (a[0], v))
+                        v = await asyncio.to_thread(install, *a, was is not None)
+                        fresh.append('%s v%s installed from GitHub' % (a[0], v) + (' (v%s was too old to update itself; its files are in `%s/backups`)' % (was, a[1]) if was else ''))
+                        if was:
+                            reload_.append('lua r ' + a[1])
                     except (OSError, ValueError, zipfile.BadZipFile) as e:
                         fresh.append('%s could not be installed: %s' % (a[0], cut(str(e), 150)))
                     log.info('install: %s', fresh[-1])
                 self.after = farm and yes and self.state['farms'].get(name) or None
                 if self.after and bad_command(self.after):
                     self.after = None
-                cmd = (['bridge farm after ' + self.after] if self.after else []) + ['bridge update all now' if yes else 'bridge update all']   # now: Bridge stops the farm itself and doesn't refuse
+                cmd = (reload_ + ['wait 5'] if reload_ else []) + (['bridge farm after ' + self.after] if self.after else []) + ['bridge update all now' if yes else 'bridge update all']   # now: Bridge stops the farm itself and doesn't refuse
                 pos, start, shown, step, done, older = game.out_size(name), time.time(), None, None, None, False
                 game.send(name, cmd)
                 while done is None and time.time() < start + 720:
