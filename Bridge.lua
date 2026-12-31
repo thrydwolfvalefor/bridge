@@ -140,10 +140,11 @@ carry on by itself).
   v1.23.0  vorseals: kills, silt and tiers read next to the Escha NPCs without a menu; //bridge vorseals.
   v1.23.1  //bridge vorseals: kills, NMs, dragons, silt, tiers bought, ready to buy with the price, what is next.
   v1.23.2  Bot: the card says which vorseal comes next, and the monsters, NMs and dragons defeated.
+  v1.24.0  vorseals: what is unlocked is read too; silt and beads also from the currency menu.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.23.2'
+_addon.version = '1.24.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -737,8 +738,9 @@ function VR.meet(i)   -- the NPC or book with that index: is it one to listen to
     VR.last = os.clock()
 end
 windower.register_event('incoming chunk', function(id, data)
-    if not VR.ins[id] then return end
+    if not VR.ins[id] or VR.wait and id ~= 0x118 then return end
     if id == 0x118 then   -- the currencies: silt and beads
+        if #data >= 0x50 then VR.money(data) end
         if data:byte(0x4D) and os.clock() - VR.last < 300 then vr_note('in 0x118 ' .. vr_hex(data)) end
         return
     end
@@ -751,7 +753,8 @@ windower.register_event('incoming chunk', function(id, data)
     if id ~= 0x02A and id ~= 0x027 then VR.last = os.clock() end
     vr_note(string.format('in 0x%03X %s', id, vr_hex(data)))
 end)
-windower.register_event('outgoing chunk', function(id, data)
+windower.register_event('outgoing chunk', function(id, data, _, injected)
+    if injected then return end
     if id == 0x01A and data:byte(12) and data:byte(11) + data:byte(12) * 256 == 0 then VR.meet(data:byte(9) + data:byte(10) * 256) end
     if (id == 0x01A or id == 0x05B or id == 0x05C) and VR.who and os.clock() - VR.last < 60 then
         VR.last = os.clock()
@@ -768,7 +771,7 @@ end)
 -- the kills, Affi / Dremi / Shiftrix the silt and the tiers bought (half a byte each, in this order).
 -- Standing still and idle next to them, Bridge asks like a click does (0x01A), keeps the answer from
 -- opening a menu, and says goodbye as "Nothing for now" does (0x05B). Once per visit, then every 10 min.
-VR.order = {'hp', 'acc', 'def', 'atk', 'macc', 'mdef', 'matk', 'dex', 'str', 'int', 'null', 'killer', 'dt', 'spoils', 'rare', 'luck', 'regen', 'refresh', 'acc2'}
+VR.order = {'hp', 'acc', 'def', 'atk', 'macc', 'mdef', 'matk', 'dex', 'str', 'int', 'null', 'killer', 'dt', 'spoils', 'rare', 'luck', 'regen', 'refresh', 'acc2', 'beads2'}
 function VR.say(x) windower.add_to_chat(207, '[Bridge] ' .. x) end
 VR.nums = {'silt', 'beads', 'kills', 'nms', 'azi', 'naga', 'quetz', 'mireu', 'at_npc', 'at_book'}
 VR.dtiers = {1, 5, 10, 20, 40, 60, 80, 100, 160, 240, 360}
@@ -801,7 +804,13 @@ function VR.tell(n)   -- //bridge vorseals: all of it in the chat
         end
     end
     VR.say('Bought: ' .. table.concat(own, ', ') .. '.')
-    VR.say('Ready to buy: ' .. (#ready > 0 and table.concat(ready, ', ') or 'none by kills') .. '.')
+    if t.up then
+        local rest = t.up.rest or 0
+        for _, k in ipairs(VR.order) do if not VR.bits[k] then rest = rest - (t.tiers[k] or 0) end end
+        if rest > 0 then ready[#ready + 1] = rest .. ' from missions, quests, titles or NMs (his list says which)' end
+        VR.say(string.format('Unlocked: %d of 196.', t.up.all))
+    end
+    VR.say('Ready to buy: ' .. (#ready > 0 and table.concat(ready, ', ') or t.up and 'none' or 'none by kills') .. '.')
     if #nxt > 0 then VR.say('Next: ' .. table.concat(nxt, ', ') .. '.') end
 end
 local function vr_num(d, at, n)
@@ -826,6 +835,7 @@ function VR.status(n)
     local o = {tiers = t.at_npc and {} or nil}
     for _, k in ipairs(VR.nums) do o[k] = t[k] end
     for _, k in ipairs(VR.order) do if o.tiers then o.tiers[k] = t['t_' .. k] or 0 end end
+    if t.u_all then o.up = {all = t.u_all, rest = t.u_rest, at = t.at_up}; for k in pairs(VR.bits) do o.up[k] = t['u_' .. k] end end
     return o
 end
 function VR.learn(name, d)   -- what the first answer says; true when it was one of the two
@@ -851,13 +861,51 @@ function VR.learn(name, d)   -- what the first answer says; true when it was one
         for i, k in ipairs({'azi', 'naga', 'quetz'}) do DR.t[ORDER[i]] = {total = new[k], at = new.at_book, since = 0} end
         dr_save()
     end
+    VR.keep(p.name, new)
+    return true
+end
+function VR.keep(n, new)
+    local t = VR.load(n)
     for k, v in pairs(new) do t[k] = v end
-    local f = io.open(VR.file(p.name), 'w')
+    local f = io.open(VR.file(n), 'w')
     if f then
         for k, v in pairs(t) do f:write(k .. '=' .. string.format('%d', v) .. '\n') end
         f:close()
     end
-    return true
+end
+function VR.money(d)   -- the currencies came: beads and silt, wherever you are
+    local n = me_name()
+    local t = n and VR.load(n)
+    if not t or not t.at_npc then return end
+    local beads, silt = vr_num(d, 0x4B, 2), vr_num(d, 0x4D, 4)
+    if beads <= 50000 and silt <= 1000000000 and (beads ~= t.beads or silt ~= t.silt) then VR.keep(n, {beads = beads, silt = silt}) end
+end
+-- v1.24.0: what is unlocked. The answer (0x05C) to choice 8, which the game itself sends on the way to the
+-- list: from byte 9 one bit for each tier unlocked, 192 of them (then the zone's own). HP 11 bits from 2 on;
+-- from 91 on Spoils, Regen, Refresh, Escha Beads+ (it seems), Accuracy++. The others lie mixed: only their sum
+-- is known. 12-31: 85 bits, 85 tiers bought and none left to buy in the list.
+VR.bits = {hp = 2, spoils = 91, regen = 102, refresh = 113, beads2 = 124, acc2 = 135}
+function VR.unlocks(d)
+    local n = me_name()
+    if not n or #d < 32 then return end
+    local function count(from, to)
+        local c = 0
+        for i = from, to do if math.floor((d:byte(9 + math.floor(i / 8)) or 0) / 2 ^ (i % 8)) % 2 == 1 then c = c + 1 end end
+        return c
+    end
+    local new, known = {u_all = count(0, 191), at_up = os.time()}, 0
+    for k, from in pairs(VR.bits) do new['u_' .. k] = count(from, from + 10); known = known + new['u_' .. k] end
+    new.u_rest = new.u_all - known
+    local old = VR.load(n).u_all
+    if old ~= new.u_all then   -- to learn which bit is which
+        local f = io.open(DIR .. 'vorseals_' .. n .. '_unlocks.txt', 'a')
+        if f then
+            local l = {}
+            for _, k in ipairs(VR.order) do l[#l + 1] = k .. ' ' .. tostring(VR.t['t_' .. k]) end
+            f:write(string.format('%s %d %s bought: %s\n', os.date('%Y-%m-%d %H:%M:%S'), new.u_all, vr_hex(d:sub(5)), table.concat(l, ', '))); f:close()
+        end
+    end
+    VR.keep(n, new)
 end
 function VR.w2(n) return string.char(n % 256, math.floor(n / 256) % 256) end
 function VR.w4(n) return VR.w2(n % 65536) .. VR.w2(math.floor(n / 65536)) end
@@ -865,17 +913,33 @@ function VR.ask(m)
     VR.wait = {id = m.id, index = m.index, name = m.name, at = os.clock()}
     windower.packets.inject_outgoing(0x01A, string.char(0x1A, 0x0E, 0, 0) .. VR.w4(m.id) .. VR.w2(m.index) .. ('\0'):rep(18))
 end
-windower.register_event('incoming chunk', function(id, data, _, injected)
-    if (id ~= 0x034 and id ~= 0x032 and id ~= 0x033) or injected then return end
+function VR.choose(w, choice)   -- a choice the way the game sends it on its own; nil = "Nothing for now", the end
+    windower.packets.inject_outgoing(0x05B, string.char(0x5B, 0x0A, 0, 0) .. VR.w4(w.id) .. (choice and VR.w4(choice) or string.char(0, 0, 0, 0x40)) ..
+        VR.w2(w.index) .. string.char(choice and 1 or 0, 0) .. w.zone .. w.menu)
+    w.step, w.at = choice, os.clock()
+end
+function VR.bye(ok)
     local w = VR.wait
-    if w and vr_num(data, 5, 4) == w.id and os.clock() - w.at < 12 then   -- the answer to our own question
-        VR.wait, VR.tries = nil, 0
-        local at = id == 0x034 and 41 or 9   -- index, zone, menu
+    VR.choose(w, nil)
+    VR.wait, VR.tries, VR.done[w.name] = nil, 0, os.clock()
+    if VR.loud then VR.say('vorseals: ' .. w.name .. (ok and ' read.' or ' answered, but not as expected.')) end
+end
+windower.register_event('incoming chunk', function(id, data, _, injected)
+    if injected or (id ~= 0x034 and id ~= 0x032 and id ~= 0x033 and id ~= 0x05C) then return end
+    local w = VR.wait
+    if id == 0x05C then
+        if w and w.step then   -- 14, then 8, as the game does
+            if w.step == 14 then VR.choose(w, 8) else VR.unlocks(data); VR.bye(true) end
+            return true
+        end
+        if VR.eight then VR.eight = nil; VR.unlocks(data) end
+        return
+    end
+    if w and not w.step and vr_num(data, 5, 4) == w.id and os.clock() - w.at < 12 then   -- the answer to our own question
+        local at = id == 0x034 and 43 or 11
+        w.zone, w.menu = data:sub(at, at + 1), data:sub(at + 2, at + 3)
         local ok = id == 0x034 and VR.learn(w.name, data)
-        windower.packets.inject_outgoing(0x05B, string.char(0x5B, 0x0A, 0, 0) .. data:sub(5, 8) .. string.char(0, 0, 0, 0x40) ..
-            VR.w2(w.index) .. '\0\0' .. data:sub(id == 0x034 and at + 2 or 11, id == 0x034 and at + 3 or 12) .. data:sub(id == 0x034 and at + 4 or 13, id == 0x034 and at + 5 or 14))
-        VR.done[w.name] = os.clock()
-        if VR.loud then VR.say('vorseals: ' .. w.name .. (ok and ' read.' or ' answered, but not as expected (nothing kept).')) end
+        if ok and ELVO[w.name] then VR.choose(w, 14) else VR.bye(ok) end
         return true   -- no menu
     end
     if id ~= 0x034 then return end
@@ -884,8 +948,13 @@ windower.register_event('incoming chunk', function(id, data, _, injected)
     if m and z and VR.zones[z.zone] and (ELVO[m.name] or m.name == 'Register of Deeds') and VR.learn(m.name, data) then VR.done[m.name] = os.clock() end
 end)
 windower.register_event('outgoing chunk', function(id, data, _, injected)
+    if injected then return end
     -- you click something yourself: that answer is yours
-    if id == 0x01A and not injected and VR.wait and vr_num(data, 11, 2) == 0 then VR.wait = nil end
+    if id == 0x01A and VR.wait and not VR.wait.step and vr_num(data, 11, 2) == 0 then VR.wait = nil end
+    if id == 0x05B then
+        local m, z = windower.ffxi.get_mob_by_index(vr_num(data, 13, 2)), windower.ffxi.get_info()
+        VR.eight = m and z and VR.zones[z.zone] and ELVO[m.name] and vr_num(data, 9, 4) == 8 or nil
+    end
 end)
 VR.done = {}
 windower.register_event('zone change', function() VR.done, VR.wait, VR.tries, VR.next, VR.loud = {}, nil, 0, os.clock() + 10, nil end)
@@ -895,6 +964,7 @@ function VR.tick(now)
     local z = windower.ffxi.get_info()
     if not (z and VR.zones[z.zone]) then return end
     if VR.wait then
+        if VR.wait.step then if now - VR.wait.at > 5 then VR.bye(true) end return end   -- what came so far is kept
         if now - VR.wait.at < 12 then return end
         VR.wait, VR.tries, VR.next = nil, VR.tries + 1, now + 30
         if VR.loud then VR.say('vorseals: no answer.') end
