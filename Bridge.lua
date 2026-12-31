@@ -139,10 +139,11 @@ carry on by itself).
   v1.22.1  the vorseal recorder hears every NPC and book in the Escha zones; menu pictures (data/vorseal_pics.txt).
   v1.23.0  vorseals: kills, silt and tiers read next to the Escha NPCs without a menu; //bridge vorseals.
   v1.23.1  //bridge vorseals: kills, NMs, dragons, silt, tiers bought, ready to buy with the price, what is next.
+  v1.23.2  Bot: the card says which vorseal comes next, and the monsters, NMs and dragons defeated.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.23.1'
+_addon.version = '1.23.2'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

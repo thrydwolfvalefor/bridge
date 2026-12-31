@@ -925,11 +925,24 @@ def vorseal_todo(v):
     return [(k, v['tiers'].get(k, 0), n) for k, (_, _, c, at) in VORSEALS.items() if c for n in [sum((v.get(c) or 0) >= x for x in at)] if n > v['tiers'].get(k, 0)]
 
 
-def vorseal_line(v):
-    if not v or not v.get('tiers'):
+def vorseal_line(v, dragons=()):
+    """Two short lines for the card: the vorseals, and what was defeated in the Escha zones."""
+    if not v:
         return ''
-    todo = vorseal_todo(v)
-    return '🌀 Vorseals: ' + ('**%d can be bought**' % sum(n - have for _, have, n in todo) if todo else '%d tiers' % sum(v['tiers'].values())) + ' · silt %s' % short(v.get('silt') or 0)
+    # a dragon killed since the book was read counts here already
+    seen = {d.get('name'): (d.get('total') or 0) + (d.get('since') or 0) for d in dragons or () if isinstance(d, dict)}
+    n = dict(v, **{k: max(v.get(k) or 0, seen.get(COUNTS[k], 0)) for k in ('azi', 'naga', 'quetz')})
+    l = []
+    if v.get('tiers'):
+        ready = sum(up - have for _, have, up in vorseal_todo(n))
+        text = '**%d ready to buy**' % ready if ready else '%d bought' % sum(v['tiers'].values())
+        if v.get('at_book') and not ready:   # the one with the fewest kills to go
+            to = min(((x - (n.get(c) or 0), name) for name, _, c, at in VORSEALS.values() if c for x in [next((x for x in at if x > (n.get(c) or 0)), None)] if x), default=None)
+            text += ' · next %s in %s kills' % (to[1], format(to[0], ',')) if to else ''
+        l.append('🌀 Vorseals: %s · silt %s' % (text, short(v.get('silt') or 0)))
+    if v.get('at_book'):
+        l.append('⚔️ Escha: %s mobs · %s NMs · 🐉 Azi %d · Naga %d · Quetz %d' % (format(v.get('kills') or 0, ','), format(v.get('nms') or 0, ','), n['azi'], n['naga'], n['quetz']))
+    return '\n'.join(l)
 
 
 def vorseal_text(v):
@@ -2167,8 +2180,8 @@ def make_bot(cfg, game):
                 part, full, exact = ruspix
                 plate += ' · 🟣 Ruspix: %s' % ('**full**' if part >= 1 else '%s%d%%, full <t:%d:R>' % ('' if exact else 'about ', part * 100, full))
             low += '\n' + plate   # right under the block
-        if vorseal_line(s.get('vorseals')):
-            low += '\n' + vorseal_line(s['vorseals'])
+        if s.get('vorseals'):
+            low += '\n' + vorseal_line(s['vorseals'], s.get('dragons'))
         e.add_field(name='\u200b', value=low, inline=False)   # the empty name is the space above it
         return cards
 
