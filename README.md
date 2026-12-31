@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.16.2**
+Current version: **1.17.0**
 
 ## Install
 
@@ -71,7 +71,7 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons, a row for each category: fighting (Farm DI, Restart farm, AA fight, AA stop, AA reload), the character (Inventory, Gear, Party & buffs, Stock Up, Home), garden and mules (GH full, ML smart, ML login), and Bridge and the PC (Command…, Screenshot, New portrait, Update Addons and Shutdown). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons, a row for each category: fighting (Farm DI, Restart farm, AA fight, AA stop, AA reload), the character (Inventory, Gear, Party & buffs, Stock Up, Home), garden and mules (GH full, ML smart, ML login, Mute 1 hour), and Bridge and the PC (Command…, Screenshot, New portrait, Update Addons and Shutdown). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
 **Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm beads`). If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads` do the same. While that farm runs, the card also shows your dragon totals, once an NPC has told you them: ask for your totals while Bridge is loaded. They are kept in `data/dragons_<Character>.txt`, and kills after that talk show as +N.
 
@@ -153,7 +153,9 @@ In `data/bot_config.json` (restart the bot after a change):
 | `allowed_users` | User IDs that may press the buttons, besides the bot's owner. |
 | `owner_allowed` | `false`: the bot's owner can't press buttons and gets no alerts here. |
 | `alerts`, `alert_users` | Alerts on or off, and who gets them (empty: the bot's owner). |
-| `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. |
+| `alerts_off` | Kinds of alert you don't want, for example `["item", "back"]`. The kinds: start, item, idle, gone, back, dead, full, stop, visitant, tell, drop, stuck (a farm where nothing dies and no step gets done for 15 minutes; 45 for dragons), ep (EP/hr well under what the camp gave before), low (supplies), reraise (it was on and isn't any more), party (a player in the party is down, left or disconnected), plate (a new Sortie plate is ready, from FindAll's timer). |
+| `alerts_silent` | Kinds that come without a sound: `["start", "item", "back", "low", "plate"]`. **Mute 1 hour** turns all of this PC's alerts off for an hour; press it again to end that. |
+| `low` | When supplies count as low: `{"prism_powder": 12, "silent_oil": 12, "red_curry": 4}`. `reraise3` and `instant_warp` work too. |
 | `summary` | When to send the morning summary, by this PC's clock (`"08:00"`; `""` for none). It covers the last 12 hours: kills, EP, CP, dragons, farmed items and deaths, with a graph of EP/hr and DPS. |
 | `clear_minutes` | The answers only you can see: a new one deletes the one before, and the last is deleted after this many minutes without use (10; 14 at most; 0 = the last one stays). |
 | `auto_portrait` | `false`: portraits only when you press New portrait. |

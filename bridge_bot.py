@@ -72,6 +72,7 @@ BUTTONS = [
     {'label': 'ML smart', 'style': 'green', 'commands': ['ml smart'], 'not_on': FRIENDS, 'row': 2},
     {'label': 'ML login', 'style': 'green', 'commands': ['ml login'], 'not_on': FRIENDS, 'row': 2},
     # Bridge and the PC
+    {'label': 'Mute 1 hour', 'style': 'grey', 'show': 'mute', 'row': 2},
     {'label': 'Command…', 'style': 'grey', 'edit': '', 'row': 3},
     {'label': 'Screenshot', 'style': 'grey', 'show': 'screen', 'row': 3},
     {'label': 'New portrait', 'style': 'grey', 'show': 'portrait', 'row': 3},
@@ -85,7 +86,9 @@ DEFAULTS = {
     'allowed_users': [],    # Discord user IDs that may press buttons, besides the bot's owner
     'owner_allowed': True,  # the bot's owner may press buttons / gets the alerts
     'alerts': True, 'alerts_off': [],   # kinds you don't want: start, item, idle, gone, back, dead, full, stop,
-                                          # visitant, tell, drop
+                                          # visitant, tell, drop, stuck, ep, low, reraise, party, plate
+    'alerts_silent': ['start', 'item', 'back', 'low', 'plate'],   # these come without a sound
+    'low': {'prism_powder': 12, 'silent_oil': 12, 'red_curry': 4},   # "low" alert: this many or fewer left
     'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
     'summary': '08:00',     # the morning summary DM: when, on this PC's clock ('' = none)
     'auto_portrait': True,  # take a portrait by itself (one a job) when the character stands idle
@@ -399,6 +402,22 @@ class Game:
                 a = [x.replace('\\"', '"') for x in re.findall(r'"((?:[^"\\]|\\.)*)"', a.group(1))] if a else []
                 i = int(m.group(1))
                 res[i] = a if i not in res or res[i] == a else None
+        return res
+
+    def plates(self):
+        """FindAll's Sortie plate timers: name -> (has the shiny one, entered at, a new one is ready at)."""
+        d, res = os.path.join(self.data, '..', '..', 'findAll', 'platelog'), {}
+        try:
+            for x in os.listdir(d):
+                if x.lower().endswith('.lua'):
+                    with open(os.path.join(d, x), 'rb') as f:
+                        t = decode(f.read())
+                    m = re.search(r'^\s*entered = (\d+)', t, re.M)
+                    shiny = bool(re.search(r'^\s*shiny = true', t, re.M))
+                    if m or shiny:
+                        res[x[:-4]] = shiny, int(m.group(1)) if m else 0, int(m.group(1)) + 72000 if m else 0
+        except OSError:
+            pass
         return res
 
     def out_since(self, name, pos):
@@ -1604,11 +1623,20 @@ def night_chart(name, rows):
     return im
 
 
+class Note(str):
+    """An alert's text, with its kind and the character it is about."""
+    kind = who = ''
+
+
+LOW_NAMES = {'prism_powder': 'Prism Powder', 'silent_oil': 'Silent Oil', 'red_curry': 'Red Curry', 'reraise3': 'Reraise III', 'instant_warp': 'Instant Warp'}
+
+
 class Watcher:
     """Turns the statuses into alerts. Each alert comes once, until the state clears."""
     IDLE, ITEM_GAP = 300, 600
 
-    def __init__(self, off=()):
+    def __init__(self, off=(), low=None):
+        self.low = dict(low or DEFAULTS['low'])
         self.seen, self.first, self.flags, self.quiet, self.off = {}, {}, {}, {}, set(off)
 
     def step(self, statuses, watched, now):
@@ -1632,7 +1660,9 @@ class Watcher:
             if s.get('shutdown') and kind in ('start', 'stop', 'idle'):
                 return   # on the way to bed: of course the farm stopped
             if kind not in self.off and (always or now >= self.quiet.get(n, 0)):
-                res.append(text)
+                x = Note(text)
+                x.kind, x.who = kind, n
+                res.append(x)
 
         def flag(kind, cond, text):
             if cond and not fl.get(kind):
@@ -1666,6 +1696,8 @@ class Watcher:
         item = f.get('item') if f else None
         name = '%s farm' % item if item else 'farm'
         have = f.get('have') if f else None
+        if not s.get('shutdown'):
+            self.more(n, s, now, fl, f, live, say, zone)
         if live:
             if fl.get('farm') != f['farm']:
                 if not new:
@@ -1704,6 +1736,110 @@ class Watcher:
         if fl.get('aa') and (a.get('beads') or 0) > fl.get('beads', 0):
             say('item', '✨ **%s** earned {:,} escha beads: {:,} from %d dragon%s so far, kupo!'.format(a['beads'] - fl['beads'], a['beads']) % (n, a.get('dragons') or 1, '' if (a.get('dragons') or 1) == 1 else 's'), True)
             fl['beads'] = a['beads']
+
+    def more(self, n, s, now, fl, f, live, say, zone):
+        """v1.17.0: stuck, ep, low, reraise, party."""
+        a, dead = s.get('aa') or {}, s.get('status') == 'dead'
+        fighting = not live and a.get('mode') in ('fight', 'pull', 'assist')
+        farm = live or a.get('mode') == 'farm'
+        busy = fighting or farm
+
+        def once(kind, key, cond, text):   # held back while quiet, not lost
+            if not cond:
+                fl.pop('x_' + key, None)
+            elif not fl.get('x_' + key) and now >= self.quiet.get(n, 0):
+                fl['x_' + key] = True
+                say(kind, text)
+        if fl.get('zone') != s.get('zone'):
+            fl.update(zone=s.get('zone'), zoned=now)
+        zoned = now - fl['zoned']
+
+        # a farm that says it runs, and nothing comes of it
+        if farm:
+            lines = ' '.join((f or {}).get('lines') or [])
+            sig = (s.get('zone'), (s.get('totals') or {}).get('kills'), a.get('beads'), a.get('dragons')) + (
+                tuple(str(f.get(k)) for k in ('done', 'got', 'have', 'now', 'missing')) if live else ())
+            if sig != fl.get('sig') or s.get('status') == 'engaged' and s.get('idle', 0) < 60 or dead or 'spawns in at least' in lines:
+                fl.update(sig=sig, sig_at=now)
+            most = 45 if not (live and f.get('item')) else 40 if 'wait' in lines else 15   # dragons and timed pops take a while
+            once('stuck', 'stuck', now - fl['sig_at'] > most * 60, "🧱 **%s**'s farm says it runs, but nothing died and no step got done for %d min (%s)%s. Stuck, kupo?" % (
+                n, most, zone, ': ' + f['now'] if live and f.get('now') else ''))
+        else:
+            fl.pop('sig', None)
+            fl.pop('x_stuck', None)
+
+        # EP/hr well under what this camp gave; the rate itself is over 10 minutes
+        rate = (s.get('rates') or {}).get('ep') or 0
+        if not fighting or fl.get('ep_zone') != s.get('zone'):
+            fl.update(ep=[], ep_zone=s.get('zone'), ep_low=None)
+            fl.pop('x_ep', None)
+        else:
+            old = sorted(v for t, v in fl['ep'] if now - t > 600)
+            usual = old[len(old) // 2] if len(old) >= 10 else 0
+            if usual >= 3000 and rate < usual * 0.6:
+                fl['ep_low'] = fl.get('ep_low') or now
+                if now - fl['ep_low'] > 1800:   # that's how it is now
+                    fl.update(ep=[], ep_low=None)
+            else:
+                fl['ep_low'] = None
+                if rate and (not fl['ep'] or now - fl['ep'][-1][0] >= 55):
+                    fl['ep'] = [x for x in fl['ep'] if now - x[0] < 3600] + [(now, rate)]
+            once('ep', 'ep', fl['ep_low'] and now - fl['ep_low'] >= 300 and s.get('idle', 0) <= self.IDLE,
+                 "📉 **%s**'s EP is down to {:,}/hr, it was about {:,}/hr here, kupo!".format(int(rate), int(usual)) % n)
+
+        # supplies; in a fight group only when they were there before
+        short = []
+        for k, least in self.low.items():
+            c = s.get(k)
+            if not isinstance(c, (int, float)) or c > least:
+                if c is not None:
+                    fl['had_' + k] = True
+                    fl.pop('low_' + k, None)
+            elif not fl.get('low_' + k) and now >= self.quiet.get(n, 0) and (live or busy and fl.get('had_' + k)):
+                fl['low_' + k] = True
+                short.append(k)
+        if short:
+            say('low', '🧪 **%s** is running low: %s, kupo!' % (n, ', '.join('**%d** %s' % (s[k], LOW_NAMES.get(k, k)) for k in self.low if fl.get('low_' + k))))
+
+        # Reraise: only when it was on before
+        if 'Reraise' in (s.get('buffs') or []):
+            fl.update(rr=True, rr_off=None)
+        elif dead or not busy or zoned < 60:
+            fl['rr_off'] = None
+        elif fl.get('rr'):
+            fl['rr_off'] = fl.get('rr_off') or now
+            if now - fl['rr_off'] >= 120 and now >= self.quiet.get(n, 0):
+                fl['rr'] = False
+                c = s.get('reraise3')
+                say('reraise', '🪽 **%s** has no Reraise any more (%s), kupo!' % (n, '%d Reraise III in the bag' % c if c else 'and no Reraise III in the bag'))
+
+        # the party: players only. A Trust out of sight looks like one, so a name once seen as a Trust stays one.
+        trusts, mates = fl.setdefault('trusts', set()), fl.setdefault('mates', {})
+        party = s.get('party') or []
+        trusts.update(m['name'] for m in party if m.get('trust'))
+        here = {m['name']: m for m in party if m['name'] not in trusts}
+        for t in trusts:
+            mates.pop(t, None)
+        lost = []
+        for name, m in here.items():
+            q = mates.setdefault(name, {'since': now})
+            q['last'] = now
+            if m.get('hpp') == 0 and not m.get('away') and zoned > 20:
+                q['down'] = q.get('down') or now
+                if now - q['down'] >= 8 and not q.get('told'):
+                    q['told'] = True
+                    say('party', '☠️ **%s** is down in %s, kupo!' % (name, zone))
+            elif m.get('hpp'):
+                q['down'] = q['told'] = None
+        for name in [x for x in mates if x not in here]:
+            q = mates[name]
+            if now - q['last'] >= 30:
+                del mates[name]
+                if busy and zoned > 60 and q['last'] - q['since'] >= 60:
+                    lost.append(name)
+        if lost:
+            say('party', '👥 The party broke up: %s are gone, kupo!' % ' and '.join('**%s**' % x for x in lost) if len(lost) > 1 and not here else
+                '👥 %s left the party or lost the connection, kupo!' % ' and '.join('**%s**' % x for x in lost))
 
 
 # --- setup -------------------------------------------------------------------
@@ -1772,6 +1908,8 @@ def make_bot(cfg, game):
     def cut(s, n):
         return s if len(s) <= n else s[:n - 1] + '…'
 
+    marks = {'mute': 0, 'plates': {}}   # what the card also shows
+
     def card(name, s, now, pic=False):
         """The embeds of a card. A picture in the corner narrows every line of its embed, so with a
         portrait the name lines get an embed of their own and the rest keeps the full width."""
@@ -1812,6 +1950,11 @@ def make_bot(cfg, game):
                 d.append('🎯 %s, %s%%' % (t.get('name'), t.get('hpp')))
         else:
             d = []
+        if on and name in marks['plates']:
+            shiny, _, at = marks['plates'][name]
+            d.append('🔷 Sortie plate: %s' % ('**have it**' if shiny else '**ready**' if now >= at else 'ready <t:%d:R>' % at))
+        if on and marks['mute'] > now:
+            d.insert(0, '🔕 Alerts are off until <t:%d:t>' % marks['mute'])
         if on and s.get('shutdown'):
             d.insert(0, '🌙 Shutting down: %s' % s['shutdown'])
         if on and pace(s):
@@ -1922,8 +2065,9 @@ def make_bot(cfg, game):
                 self.state.update(load_json(STATE, {}))
             except ValueError:
                 pass
-            self.watch, self.owners, self.shown = Watcher(cfg['alerts_off']), set(), {}
-            self.chan, self.said, self.next_cards = None, None, 0
+            self.watch, self.owners, self.shown = Watcher(cfg['alerts_off'], cfg['low']), set(), {}
+            self.chan, self.said, self.next_cards, self.next_plates = None, None, 0, 0
+            marks['mute'] = self.state.get('mute_until') or 0
             self.ledger, self.next_save = Ledger(self.state), 0
             self.restart = self.updating = False
             self.up, self.picks, self.tries, self.camera = {}, {}, {}, asyncio.Lock()
@@ -2135,7 +2279,10 @@ def make_bot(cfg, game):
             self.maybe_portrait(st, now)
             if cfg['alerts']:
                 for text in self.watch.step(st, own, now):
-                    await self.alert(text)
+                    await self.alert(text, view=self.stock_up(text.who) if text.kind == 'low' else None, kind=text.kind)
+            if now >= self.next_plates:
+                self.next_plates = now + 60
+                await self.sortie(now)
             if now < self.next_cards:
                 return
             self.next_cards = now + max(10, int(cfg['card_seconds']))
@@ -2234,11 +2381,44 @@ def make_bot(cfg, game):
         def targets(self):   # who gets the alerts
             return {int(x) for x in cfg['alert_users']} or (self.owners if cfg['owner_allowed'] else set())
 
-        async def alert(self, text, view=None, pics=(), private=False):
+        async def sortie(self, now):
+            """A new Sortie plate can be picked up: said once for each entry."""
+            marks['plates'] = await asyncio.to_thread(game.plates)
+            told = self.state.setdefault('plates', {})
+            for n, (shiny, entered, at) in marks['plates'].items():
+                if not entered or told.get(n) == entered or now < at or now < marks['mute']:
+                    continue
+                told[n] = entered
+                save_json(STATE, self.state)
+                if not shiny and now - at < 43200 and cfg['alerts'] and 'plate' not in cfg['alerts_off']:
+                    await self.alert("🔷 **%s**'s Sortie plate is ready, at the Diaphanous Transposer, kupo!" % n, kind='plate')
+
+        def stock_up(self, name):
+            i = next((i for i, b in enumerate(buttons) if b.get('farm') == 'stockup'), None)
+            if i is None:
+                return None
+            v = discord.ui.View(timeout=None)
+            v.add_item(discord.ui.Button(label=buttons[i]['label'], style=discord.ButtonStyle.primary, custom_id=cid(name, 'b:' + keys[i])))
+            return v
+
+        async def mute(self, it):
+            now = time.time()
+            marks['mute'] = 0 if marks['mute'] > now else int(now + 3600)
+            self.state['mute_until'], self.next_cards = marks['mute'], 0
+            save_json(STATE, self.state)
+            await it.response.send_message('🔕 No alerts from %s until <t:%d:t>, kupo. Press it again to turn them back on.' % (PC, marks['mute']) if marks['mute'] else
+                                           '🔔 Alerts from %s are on again, kupo!' % PC, ephemeral=True)
+
+        async def alert(self, text, view=None, pics=(), private=False, kind=''):
+            if kind and time.time() < marks['mute']:
+                log.info('muted (%s)', kind)
+                return
             log.info('ALERT %s', '(a tell)' if private else text)
             for uid in self.targets():
                 try:
                     more = {'view': view} if view else {}
+                    if kind in cfg['alerts_silent']:
+                        more['silent'] = True
                     if pics:
                         more['files'] = [discord.File(io.BytesIO(b), n) for n, b in pics]
                     await (self.get_user(uid) or await self.fetch_user(uid)).send(text, **more)
@@ -2328,6 +2508,8 @@ def make_bot(cfg, game):
                         await self.new_portrait(it, name)
                     elif b.get('show') in ('inventory', 'junk'):
                         await self.bag_page(it, seen)
+                    elif b.get('show') == 'mute':
+                        await self.mute(it)
                     elif b.get('show') == 'shutdown':
                         await self.shutdown(it, to, i, yes)
                     elif b.get('show') == 'update':
@@ -2738,13 +2920,13 @@ def make_bot(cfg, game):
                     if len(l) >= 3 and re.fullmatch(r'[A-Za-z]+', l[1]) and cfg['alerts'] and 'tell' not in cfg['alerts_off']:
                         v = discord.ui.View(timeout=None)
                         v.add_item(discord.ui.Button(label='Reply', style=discord.ButtonStyle.primary, custom_id=cid(n, 't:' + l[1])))
-                        await self.alert('✉️ **%s** to **%s**: %s' % (l[1], n, cut(discord.utils.escape_markdown('|'.join(l[2:]).strip()), 1500)), view=v, private=True)
+                        await self.alert('✉️ **%s** to **%s**: %s' % (l[1], n, cut(discord.utils.escape_markdown('|'.join(l[2:]).strip()), 1500)), view=v, private=True, kind='tell')
                 want = {x.lower() for x in self.state.setdefault('drops', {}).get(n, [])}
                 for l in game.tail('drops', n):
                     if want and l[1].isdigit() and cfg['alerts'] and 'drop' not in cfg['alerts_off']:
                         both = (await asyncio.to_thread(game.item_names)).get(int(l[1]))
                         if both and {x.lower() for x in both} & want:
-                            await self.alert('💎 **%s**: a **%s** dropped in %s, kupo!' % (n, both[0], place(st.get(n) or {})))
+                            await self.alert('💎 **%s**: a **%s** dropped in %s, kupo!' % (n, both[0], place(st.get(n) or {})), kind='drop')
 
         async def drop_list(self, it, name, item, off):
             if not self.allowed(it.user.id):
