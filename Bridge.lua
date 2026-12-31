@@ -121,10 +121,12 @@ the card and as an alert. Bridge reads the game's own lines at Sortie and at Rus
 v1.18.1 (Mark, 12-30): the Sortie plate and Ruspix's plate in one row on the card; the bot only.
 v1.18.2 (Mark, 12-30): the farm bar stays at 100% from the last pop until the NM is dead and its drops
 are counted; the bot only.
+v1.18.3 (Mark, 12-30: "which vorseals are unlocked, and which are ready to be purchased"): first step, what
+Affi, Dremi and Shiftrix send is written to data/vorseals_<character>_raw.txt; nothing is sent or chosen.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.18.2'
+_addon.version = '1.18.3'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -684,6 +686,47 @@ windower.register_event('incoming chunk', function(id, data)
     if not (t and ELVO[t.name]) then return end
     local h = data:sub(5, 60):gsub('.', function(c) return string.format('%02X', c:byte()) end)
     dr_raw(string.format('packet 0x%03X %s', id, h))
+end)
+-- v1.18.3: everything those three say and send, whole, to learn how the vorseals are in it
+local VR = {last = -99}
+local function vr_note(what)
+    local p = windower.ffxi.get_player()
+    if not p or VR.full then return end
+    local f = io.open(DIR .. 'vorseals_' .. p.name .. '_raw.txt', 'a')
+    if not f then return end
+    if (f:seek('end') or 0) > 1000000 then VR.full = true
+    else
+        local z = windower.ffxi.get_info()
+        f:write(string.format('%s z%s [%s] %s\n', os.date('%Y-%m-%d %H:%M:%S'), tostring(z and z.zone), VR.who or '?', what))
+    end
+    f:close()
+end
+local function vr_hex(d) return (d:sub(5):gsub('.', function(c) return string.format('%02X', c:byte()) end)) end
+windower.register_event('incoming chunk', function(id, data)
+    if id ~= 0x032 and id ~= 0x033 and id ~= 0x034 and id ~= 0x05C and id ~= 0x052 and id ~= 0x118 then return end
+    if id == 0x118 then   -- the currencies: silt and beads
+        if data:byte(0x4D) and os.clock() - VR.last < 300 then vr_note('in 0x118 ' .. vr_hex(data)) end
+        return
+    end
+    if id == 0x032 or id == 0x033 or id == 0x034 then
+        local i = data:byte(id == 0x034 and 0x29 or 9)
+        local h = data:byte(id == 0x034 and 0x2A or 10)
+        local m = i and h and windower.ffxi.get_mob_by_index(i + h * 256)
+        if not (m and ELVO[m.name]) then VR.who = nil; return end
+        VR.who = m.name
+    end
+    if not VR.who then return end
+    VR.last = os.clock()
+    vr_note(string.format('in 0x%03X %s', id, vr_hex(data)))
+end)
+windower.register_event('outgoing chunk', function(id, data)
+    if (id == 0x05B or id == 0x05C) and VR.who then vr_note(string.format('out 0x%03X %s', id, vr_hex(data))) end
+end)
+windower.register_event('incoming text', function(text)
+    if not VR.who or os.clock() - VR.last > 120 then return end
+    local p = windower.ffxi.get_player()
+    local s = tostring(text or ''):gsub('[\30\31\127].', ''):gsub('[%z\1-\31\127]', ' ')
+    if p and p.status == 4 and not s:find('[AA]', 1, true) and not s:find('[Bridge]', 1, true) then vr_note('text ' .. s) end
 end)
 local function dr_status(name)
     dr_load(name)

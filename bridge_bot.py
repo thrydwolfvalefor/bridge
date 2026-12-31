@@ -2021,13 +2021,6 @@ def make_bot(cfg, game):
                 d.append('🎯 %s, %s%%' % (t.get('name'), t.get('hpp')))
         else:
             d = []
-        if on and name in marks['plates']:
-            shiny, _, at, ruspix = marks['plates'][name]
-            plate = '🔷 Sortie: %s' % ('**have it**' if shiny else '**ready**' if now >= at else '<t:%d:R>' % at)
-            if ruspix:
-                part, full, exact = ruspix
-                plate += ' · 🟣 Ruspix: %s' % ('**full**' if part >= 1 else '%s%d%%, full <t:%d:R>' % ('' if exact else 'about ', part * 100, full))
-            d.append(plate)
         if on and marks['mute'] > now:
             d.insert(0, '🔕 Alerts are off until <t:%d:t>' % marks['mute'])
         if on and s.get('shutdown'):
@@ -2045,7 +2038,15 @@ def make_bot(cfg, game):
                 cards = cards[:1]
                 cards[0].set_footer(text=foot(s, on))
             return cards
-        e.add_field(name='\u200b', value=bags_party(s, cfg), inline=False)   # the empty name is the space above it
+        low = bags_party(s, cfg)   # then what has nothing to do with the farm
+        if name in marks['plates']:
+            shiny, _, at, ruspix = marks['plates'][name]
+            plate = '🔷 Sortie: %s' % ('**have it**' if shiny else '**ready**' if now >= at else '<t:%d:R>' % at)
+            if ruspix:
+                part, full, exact = ruspix
+                plate += ' · 🟣 Ruspix: %s' % ('**full**' if part >= 1 else '%s%d%%, full <t:%d:R>' % ('' if exact else 'about ', part * 100, full))
+            low += '\n' + plate   # right under the block
+        e.add_field(name='\u200b', value=low, inline=False)   # the empty name is the space above it
         return cards
 
     def cid(name, act):
