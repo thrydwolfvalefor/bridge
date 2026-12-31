@@ -1977,11 +1977,11 @@ def make_bot(cfg, game):
             d = []
         if on and name in marks['plates']:
             shiny, _, at, ruspix = marks['plates'][name]
-            d.append('🔷 Sortie plate: %s' % ('**have it**' if shiny else '**ready**' if now >= at else 'ready <t:%d:R>' % at))
+            plate = '🔷 Sortie: %s' % ('**have it**' if shiny else '**ready**' if now >= at else '<t:%d:R>' % at)
             if ruspix:
                 part, full, exact = ruspix
-                d.append("🟣 Ruspix's plate: %s" % ('**full**, trade it to Ruspix' if part >= 1 else
-                                                    '%s%d%%, full <t:%d:R>' % ('' if exact else 'about ', part * 100, full)))
+                plate += ' · 🟣 Ruspix: %s' % ('**full**' if part >= 1 else '%s%d%%, full <t:%d:R>' % ('' if exact else 'about ', part * 100, full))
+            d.append(plate)
         if on and marks['mute'] > now:
             d.insert(0, '🔕 Alerts are off until <t:%d:t>' % marks['mute'])
         if on and s.get('shutdown'):
