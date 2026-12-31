@@ -136,10 +136,11 @@ v1.21.0 (Mark, 12-30 21:31): the gear review: the bags in data/bags_<name>.json,
 After an update what ran before goes on: a farm of any kind, aa fight / pull / assist (when AA didn't
 carry on by itself).
   v1.22.0  Bot: Farm next on the Gear page (farm_next.json); weapons apart from the gear no set uses.
+  v1.22.1  the vorseal recorder hears every NPC and book in the Escha zones; menu pictures (data/vorseal_pics.txt).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.22.0'
+_addon.version = '1.22.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -703,14 +704,18 @@ windower.register_event('incoming chunk', function(id, data)
     local h = data:sub(5, 60):gsub('.', function(c) return string.format('%02X', c:byte()) end)
     dr_raw(string.format('packet 0x%03X %s', id, h))
 end)
--- v1.18.3: everything those three say and send, whole, to learn how the vorseals are in it
-local VR = {last = -99}
+-- v1.18.3: everything the Escha NPCs say and send, whole, to learn how the vorseals are in it.
+-- v1.22.1: every NPC and book in the three Escha zones, also the talk you start (0x01A), where it stands,
+-- and messages with numbers in them (0x02A). With a file data/vorseal_pics.txt there, the menu pages too:
+-- a Windower screenshot every 3 s while a menu is open (200 at most).
+local VR = {last = -99, pic = 0, pics = 0, zones = {[288] = true, [289] = true, [291] = true},
+    ins = {[0x027] = true, [0x02A] = true, [0x032] = true, [0x033] = true, [0x034] = true, [0x036] = true, [0x052] = true, [0x053] = true, [0x05C] = true, [0x118] = true}}
 local function vr_note(what)
     local p = windower.ffxi.get_player()
     if not p or VR.full then return end
     local f = io.open(DIR .. 'vorseals_' .. p.name .. '_raw.txt', 'a')
     if not f then return end
-    if (f:seek('end') or 0) > 1000000 then VR.full = true
+    if (f:seek('end') or 0) > 3000000 then VR.full = true
     else
         local z = windower.ffxi.get_info()
         f:write(string.format('%s z%s [%s] %s\n', os.date('%Y-%m-%d %H:%M:%S'), tostring(z and z.zone), VR.who or '?', what))
@@ -718,8 +723,19 @@ local function vr_note(what)
     f:close()
 end
 local function vr_hex(d) return (d:sub(5):gsub('.', function(c) return string.format('%02X', c:byte()) end)) end
+function VR.meet(i)   -- the NPC or book with that index: is it one to listen to?
+    local z = windower.ffxi.get_info()
+    local m = i and i > 0 and windower.ffxi.get_mob_by_index(i)
+    if not (m and z and VR.zones[z.zone]) or m.spawn_type == 16 then VR.who = nil; return end
+    if not m.name or m.name:gsub('%s', '') == '' then m.name = '#' .. i end
+    if VR.who ~= m.name then
+        VR.who = m.name
+        vr_note(string.format('npc id=%s index=%d x=%.2f y=%.2f z=%.2f away=%.2f', tostring(m.id), i, m.x or 0, m.y or 0, m.z or 0, math.sqrt(m.distance or 0)))
+    end
+    VR.last = os.clock()
+end
 windower.register_event('incoming chunk', function(id, data)
-    if id ~= 0x032 and id ~= 0x033 and id ~= 0x034 and id ~= 0x05C and id ~= 0x052 and id ~= 0x118 then return end
+    if not VR.ins[id] then return end
     if id == 0x118 then   -- the currencies: silt and beads
         if data:byte(0x4D) and os.clock() - VR.last < 300 then vr_note('in 0x118 ' .. vr_hex(data)) end
         return
@@ -727,23 +743,38 @@ windower.register_event('incoming chunk', function(id, data)
     if id == 0x032 or id == 0x033 or id == 0x034 then
         local i = data:byte(id == 0x034 and 0x29 or 9)
         local h = data:byte(id == 0x034 and 0x2A or 10)
-        local m = i and h and windower.ffxi.get_mob_by_index(i + h * 256)
-        if not (m and ELVO[m.name]) then VR.who = nil; return end
-        VR.who = m.name
+        VR.meet(i and h and i + h * 256)
     end
-    if not VR.who then return end
-    VR.last = os.clock()
+    if not VR.who or os.clock() - VR.last > 60 then return end
+    if id ~= 0x02A and id ~= 0x027 then VR.last = os.clock() end
     vr_note(string.format('in 0x%03X %s', id, vr_hex(data)))
 end)
 windower.register_event('outgoing chunk', function(id, data)
-    if (id == 0x05B or id == 0x05C) and VR.who then vr_note(string.format('out 0x%03X %s', id, vr_hex(data))) end
+    if id == 0x01A and data:byte(12) and data:byte(11) + data:byte(12) * 256 == 0 then VR.meet(data:byte(9) + data:byte(10) * 256) end
+    if (id == 0x01A or id == 0x05B or id == 0x05C) and VR.who and os.clock() - VR.last < 60 then
+        VR.last = os.clock()
+        vr_note(string.format('out 0x%03X %s', id, vr_hex(data)))
+    end
 end)
 windower.register_event('incoming text', function(text)
     if not VR.who or os.clock() - VR.last > 120 then return end
     local p = windower.ffxi.get_player()
     local s = tostring(text or ''):gsub('[\30\31\127].', ''):gsub('[%z\1-\31\127]', ' ')
-    if p and p.status == 4 and not s:find('[AA]', 1, true) and not s:find('[Bridge]', 1, true) then vr_note('text ' .. s) end
+    if p and (p.status == 4 or os.clock() - VR.last < 8) and not s:find('[AA]', 1, true) and not s:find('[Bridge]', 1, true) then vr_note('text ' .. s) end
 end)
+function VR.tick(now)
+    if not VR.who or now < VR.pic then return end
+    VR.pic = now + 3
+    local p = windower.ffxi.get_player()
+    if not p or p.status ~= 4 or VR.pics >= 200 or now - VR.last > 300 then return end
+    if VR.want == nil then
+        local f = io.open(DIR .. 'vorseal_pics.txt', 'r')
+        VR.want = f ~= nil
+        if f then f:close() end
+    end
+    if VR.want then VR.pics = VR.pics + 1; vr_note('pic'); windower.send_command('screenshot png') end
+end
+windower.register_event('prerender', function() VR.tick(os.clock()) end)
 local function dr_status(name)
     dr_load(name)
     local l = {}
