@@ -70,9 +70,8 @@ BUTTONS = [
     {'label': 'Home', 'style': 'blue', 'farm': 'home', 'row': 1},
     {'label': 'Inventory', 'style': 'blue', 'show': 'inventory', 'row': 1},
     {'label': 'Gear', 'style': 'blue', 'show': 'gear', 'row': 1},
-    {'label': 'Party & buffs', 'style': 'blue', 'show': 'party', 'row': 1},
     {'label': 'Stock Up', 'style': 'blue', 'farm': 'stockup', 'row': 1},
-    {'label': 'Vorseals', 'style': 'blue', 'show': 'vorseals', 'row': 2},
+    {'label': 'Vorseals', 'style': 'blue', 'show': 'vorseals', 'row': 1},
     {'label': 'Friends', 'style': 'blue', 'show': 'friends', 'row': 2},
     # garden and mules
     {'label': 'GH full', 'style': 'green', 'commands': ['gh full'], 'row': 2},
@@ -1200,15 +1199,24 @@ def vorseal_text(v, dragons=()):
     return '\n'.join(l).strip()
 
 
-def friends_text(cards, now):
-    """Who is on, where and what they do; then the others, the latest first."""
+def newest_cards(cards):
     best = {}
     for c in cards:
         if c['name'] not in best or c['updated'] > best[c['name']]['updated']:
             best[c['name']] = c
+    return best
+
+
+def is_on(c, now):
+    return c['doing'] != 'Offline' and now - c['updated'] < 120
+
+
+def friends_text(cards, now):
+    """Who is on, where and what they do; then the others, the latest first."""
+    best = newest_cards(cards)
     on, off = [], []
     for c in sorted(best.values(), key=lambda c: (-c['updated'] // 86400, c['name'])):
-        if c['doing'] != 'Offline' and now - c['updated'] < 120:
+        if is_on(c, now):
             l = '🟢 **%s**%s\n📍 %s · %s' % (c['name'], ' · ' + c['job'] if c['job'] else '', c['place'], c['doing'])
             on.append(l + ('\n' + short_text(' · '.join(c['more']), 250) if c['more'] else ''))
         else:
@@ -3024,9 +3032,19 @@ def make_bot(cfg, game):
             e = discord.Embed(title='Friends: %d online' % n, description=text, colour=0x3BA55D if n else 0x747F8D)
             e.set_footer(text='Everyone whose PC runs Bridge and its bot on this server.')
             v = discord.ui.View(timeout=None)
+            # v1.31.0 (Mark, 12-31 03:51): a row for each friend who is on. Home and Stock Up are the
+            # buttons of the friend's own card: his PC's bot gets the press, and decides whether you may
+            on = [c for c in sorted(newest_cards(cards).values(), key=lambda c: c['name']) if is_on(c, now) and c['pc'] and c['pc'] != PC]
+            for r, c in enumerate(on[:4]):
+                who = cfg['nicknames'].get(c['name'], c['name'])
+                for label, to in (('Home', 'bridge|%s|%s|b:home' % (c['pc'], c['name'])), ('Stock Up', 'bridge|%s|%s|b:stockup' % (c['pc'], c['name'])),
+                                  ('Invite', cid(ALL, 'i:' + c['name']))):
+                    if len(to) <= 100:
+                        v.add_item(discord.ui.Button(label='%s: %s' % (who[:20], label), row=r, custom_id=to,
+                                                     style=discord.ButtonStyle.success if label == 'Invite' else discord.ButtonStyle.primary))
             i = next((i for i, b in enumerate(buttons) if b.get('show') == 'friends'), None)
             if i is not None:
-                v.add_item(discord.ui.Button(label='Refresh', style=discord.ButtonStyle.secondary, custom_id=cid(ALL, 'b:' + keys[i])))
+                v.add_item(discord.ui.Button(label='Refresh', style=discord.ButtonStyle.secondary, custom_id=cid(ALL, 'b:' + keys[i]), row=min(4, len(on))))
             await it.edit_original_response(embed=e, view=v)
 
         async def mute(self, it):
@@ -3052,6 +3070,12 @@ def make_bot(cfg, game):
                     await (self.get_user(uid) or await self.fetch_user(uid)).send(text, **more)
                 except discord.HTTPException as e:
                     log.warning('alert to %s not delivered: %s', uid, e)
+
+        async def gone_later(self, it):
+            keep = min(14, float(cfg['clear_minutes'] or 0)) * 60
+            if keep:
+                await asyncio.sleep(keep)
+                await self.erase(it)
 
         async def tidy(self, it):
             """Only the newest answer stays: Discord on a computer keeps every "only you can see this"
@@ -3081,8 +3105,8 @@ def make_bot(cfg, game):
             p = str((it.data or {}).get('custom_id')).split('|')
             if len(p) != 4 or p[0] != 'bridge' or p[1] != PC:
                 return   # another PC's card
-            self.later(self.tidy(it))
             name, act = p[2], p[3]
+            self.later(self.gone_later(it) if act.startswith('i:') else self.tidy(it))   # an invite leaves the Friends page there
             # the card's character is not on: commands go to this PC's inbox (all.txt), and
             # whoever is logged in, or logs in next, runs them
             s, now = game.statuses().get(name), time.time()
@@ -3094,6 +3118,8 @@ def make_bot(cfg, game):
                 elif not self.allowed(it.user.id):
                     log.info('REFUSED %s (%s) on %s', it.user, it.user.id, name)
                     await it.response.send_message("You're not on the list for %s. Its owner can add your user ID: `%d`" % (name, it.user.id), ephemeral=True)
+                elif re.fullmatch(r'i:[A-Za-z]{2,15}', act):   # from the Friends page: whoever is on here invites
+                    await self.run_commands(it, to, ['aa invite ' + act[2:]])
                 elif act.startswith('g:'):
                     await self.gear(it, name, act[2:])
                 elif re.fullmatch(r'p[1-4]', act):

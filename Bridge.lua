@@ -154,10 +154,11 @@ carry on by itself).
            itself); the bot posts it in #aa-learnings and every PC's card shows the newest.
   v1.30.0  Bot: Farm Tomb (aa farm tomb) is the first button; Home, Vorseals and Friends are with the
            other blue ones. The card knows the Tomb farm, and it starts again after an update.
+  v1.31.0  Bot: Home, Stock Up and Invite for each friend on the Friends page; no Party & buffs button.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.30.0'
+_addon.version = '1.31.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

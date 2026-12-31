@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.30.0**
+Current version: **1.31.0**
 
 ## Install
 
@@ -74,7 +74,7 @@ The status file holds:
 
 ## Discord bot
 
-`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons, a row for each category: fighting (Farm Tomb, Farm DI, Restart farm, AA fight, AA stop), the character (Home, Inventory, Gear, Party & buffs, Stock Up, Vorseals, Friends), garden and mules (GH full, ML smart, ML login), and Bridge and the PC (Command…, Screenshot, New portrait, Mute 1 hour, Unstick, AA reload, Update Addons and Shutdown). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
+`bridge_bot.py` posts a card for each of your characters in a Discord channel: status, zone, time left in Abyssea, EP/hr, DPS, farm progress, HP / MP, target while fighting, bags (space, Prism Powder, Silent Oil, Red Curry Buns, Instant Reraise III, Instant Warp) and party. Under each card are buttons, a row for each category: fighting (Farm Tomb, Farm DI, Restart farm, AA fight, AA stop), the character (Home, Inventory, Gear, Stock Up, Vorseals, Friends), garden and mules (GH full, ML smart, ML login), and Bridge and the PC (Command…, Screenshot, New portrait, Mute 1 hour, Unstick, AA reload, Update Addons and Shutdown). The answer is shown only to the person who pressed: the start of what the game says, up to 12 lines.
 
 **Farm Tomb** starts AutoAttack's Master Level farm in King Ranperre's Tomb (`aa farm tomb`, AutoAttack 9.61 or newer). Press it on the party leader's card: the whole party stocks up, goes to the bats, gets the Level Sync and fights.
 
@@ -90,7 +90,7 @@ The status file holds:
 
 **Vorseals** shows your silt, Escha kills and dragon totals, which tiers can be bought and how far the next ones are. Bridge reads them without opening a menu when you stand still next to Affi, Dremi or Shiftrix and the Register of Deeds (once per visit; not while you have one of them targeted, and never while AutoAttack farms or fights). **Unstick** closes a menu the character hangs in (`aa nav unstick`). The menu under it shows what unlocks more of each: the missions, quests, titles and NMs still to do, from FindAll's quest log, the book and BG Wiki's list (`vorseals.py`).
 
-**Friends** shows everyone whose PC runs Bridge and this bot on the server: job, place, what they are doing, farm progress, EP/hr, or since when they are offline. It reads the cards the PCs post, only in channels that whoever presses it can see too.
+**Friends** shows everyone whose PC runs Bridge and this bot on the server: job, place, what they are doing, farm progress, EP/hr, or since when they are offline. It reads the cards the PCs post, only in channels that whoever presses it can see too. Under the list, each friend who is online has **Home**, **Stock Up** and **Invite**. Home and Stock Up go to the friend's PC, whose own list of allowed users decides; Invite makes your character here invite the friend (`aa invite <name>`).
 
 **Inventory** lists everything in the main inventory and the treasure pool: what GardenHelper does with it now, and what Claude advises, with the reason. Choose what to show, pick items, then **Save…**, **Sell**, **Drop**, **Drop when full** (only while farming with 5 or fewer free slots; otherwise its rule stays) or **Send…** (mailed as soon as there is 1; the other button takes any name and number). **Save…** also asks for the bag (`store_bag`) and whether to pull the item out of your other bags (`PullFromBags`); GardenHelper moves things at its `gh org` step, at the end of `gh full`, or at once with **Save and put away now**. **Claude's advice** does what is advised for each picked item. **Undo** takes the last change back, but not items that are gone. It asks again before dropping gear, Rare/Ex items or anything worth keeping. The rules go into GardenHelper's item table, which counts for all your characters; a copy of each day's first state is in `data/item_table_backups/`. The advice comes from `item_notes.txt`, which Claude worked out from NPC prices, recipes (both from the LandSandBoat project, so about right) and NM pop items; it doesn't know auction prices.
 
