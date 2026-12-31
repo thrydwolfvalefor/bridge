@@ -810,6 +810,20 @@ def main_file(folder):
     return os.path.join(ADDON_DIR, folder, ('gearswap' if folder == 'GearSwap' else folder) + '.lua')
 
 
+def check_addons(s):
+    """v1.35.0: what the game itself says is running, against GitHub: [(ok, line)]."""
+    out, run = [], s.get('addons') or {}
+    for name, folder, _, _ in tracked():
+        have, new = s.get('version') if name == 'Bridge' else run.get(name), NEWEST.get(name)
+        if not have:
+            out.append((False, '🔴 %s is not loaded in the game%s' % (name, '' if installed(name, folder) else ', and not installed')))
+        elif new and ver_key(have) < ver_key(new):
+            out.append((False, '🟡 %s v%s is running, v%s is on GitHub' % (name, have, new)))
+        else:
+            out.append((True, '🟢 %s v%s%s' % (name, have, '' if new else ' (GitHub could not be asked)')))
+    return out
+
+
 def missing():
     """The addons that aren't on this PC at all."""
     return [a for a in tracked() if a[0] != 'Bridge' and not os.path.isfile(main_file(a[1]))]
@@ -1046,7 +1060,8 @@ def read_card(embeds):
     if not up or len(top) < 3:
         return None
     foot_ = next((e.footer.text for e in reversed(embeds) if e.footer and e.footer.text), '')
-    c = {'name': top[0], 'job': top[1] if len(top) > 3 else '', 'place': top[-2], 'doing': top[-1], 'updated': int(up.group(1)), 'pc': foot_.split('\n')[0].split(' · ')[0], 'more': []}
+    c = {'name': top[0], 'job': top[1] if len(top) > 3 else '', 'place': top[-2], 'doing': top[-1], 'updated': int(up.group(1)), 'pc': foot_.split('\n')[0].split(' · ')[0], 'more': [],
+         'addons': [l for l in foot_.split('\n')[1:] if l.startswith(('🔴', '🟡'))]}
     for l in text.split('\n')[len(top):]:
         if l.strip('\u200b ') and not l.startswith(('Updated', '❤️', '🔕', '🔷', '**')):
             c['more'].append(l)
@@ -1267,7 +1282,7 @@ def friends_text(cards, now):
     for c in sorted(best.values(), key=lambda c: (-c['updated'] // 86400, c['name'])):
         if is_on(c, now):
             l = '🟢 **%s**%s\n📍 %s · %s' % (c['name'], ' · ' + c['job'] if c['job'] else '', c['place'], c['doing'])
-            on.append(l + ('\n' + short_text(' · '.join(c['more']), 250) if c['more'] else ''))
+            on.append(l + ('\n' + short_text(' · '.join(c['more']), 250) if c['more'] else '') + ''.join('\n' + short_text(l, 120) for l in c.get('addons') or ()))
         else:
             off.append((-c['updated'], '⚫ **%s** · %s <t:%d:R> · %s' % (c['name'], 'offline, last seen' if c['doing'] == 'Offline' else 'no word, last seen', c['updated'], c['place'])))
     return short_text('\n\n'.join(on + (['\n'.join(t for _, t in sorted(off))] if off else [])) or 'No cards found, kupo.', 4000), len(on)
@@ -3112,7 +3127,7 @@ def make_bot(cfg, game):
             i = next((i for i, b in enumerate(buttons) if b.get('show') == 'friends'), None)
             if i is not None:
                 v.add_item(discord.ui.Button(label='Refresh', style=discord.ButtonStyle.secondary, custom_id=cid(ALL, 'b:' + keys[i]), row=min(4, len(on))))
-            for label, act in (('Invite all', 'invite'), ('Everyone home', 'home'), ('Everyone stock up', 'stock')) if on else ():
+            for label, act in (('Invite all', 'invite'), ('Everyone home', 'home'), ('Everyone stock up', 'stock'), ('Update everyone', 'update')) if on else ():
                 v.add_item(discord.ui.Button(label=label, row=min(4, len(on)), custom_id=cid(ALL, 'e:' + act),
                                              style=discord.ButtonStyle.success if act == 'invite' else discord.ButtonStyle.primary))
             await it.edit_original_response(embed=e, view=v)
@@ -3126,24 +3141,29 @@ def make_bot(cfg, game):
             names = [x for x in [self.me_on()] + self.friends_on if x]
             v = discord.ui.View(timeout=None)
             v.add_item(discord.ui.Button(label='Yes, everyone', style=discord.ButtonStyle.danger, custom_id='bridge|*|%s|e:%s' % (PC, what)))
-            await it.response.send_message('%s: %s. Whoever is farming stops that. OK?' % (
-                {'home': '🏠 Everyone warps home', 'stock': '🛒 Everyone goes shopping'}[what], ', '.join('**%s**' % x for x in names) or 'nobody is on'), view=v, ephemeral=True)
+            await it.response.send_message('%s: %s. %s OK?' % (
+                {'home': '🏠 Everyone warps home', 'stock': '🛒 Everyone goes shopping', 'update': '🔧 Everyone updates the addons'}[what], ', '.join('**%s**' % x for x in names) or 'nobody is on',
+                'A farm stops and starts again after it; whoever fights is left alone.' if what == 'update' else 'Whoever is farming stops that.'), view=v, ephemeral=True)
 
         async def all_do(self, it, asker, what):
             """Every PC's bot gets this press. Each does it for its own character when the presser may; only
             the asker's PC answers, because Discord takes one answer."""
-            cmd, n, may = {'home': 'aa warp', 'stock': 'aa buy stockup'}.get(what), self.me_on(), self.allowed(it.user.id)
+            cmd, n, may = {'home': 'aa warp', 'stock': 'aa buy stockup', 'update': 'bridge update all'}.get(what), self.me_on(), self.allowed(it.user.id)
             if cmd and n and may and not self.updating:
                 s = game.statuses()[n]
                 f, a = farm_info(s, time.time()), s.get('aa') or {}
                 busy = a.get('mode') == 'farm' or bool(f and f['running'] and f['age'] < 90)
                 log.info('%s (%s) -> everyone, here %s: %s', it.user, it.user.id, n, cmd)
                 self.watch.quiet[n] = time.time() + QUIET
-                game.send(n, ([self.stop_farm(a), 'wait 3'] if busy else []) + [cmd])
+                again = self.state['farms'].get(n)
+                if what == 'update':
+                    game.send(n, ['bridge farm after ' + again, 'bridge update all now'] if busy and again and not bad_command(again) and s.get('status') != 'engaged' else [cmd])
+                else:
+                    game.send(n, ([self.stop_farm(a), 'wait 3'] if busy else []) + [cmd])
             if asker == PC:
                 others = ', '.join('**%s**' % x for x in self.friends_on)
                 await it.response.send_message(("You're not on this PC's list." if not may else '✅ Sent to **%s**' % n if n else 'Nobody of yours is on here') + (
-                    '. Asked the PCs of %s too; they do it if you are on their list and they have Bridge 1.34 or newer.' % others if others else '.'), ephemeral=True)
+                    '. Asked the PCs of %s too; they do it if you are on their list and they have Bridge %s or newer.%s' % (others, '1.35' if what == 'update' else '1.34', ' In two minutes, Refresh shows whose addons are still outdated.' if what == 'update' else '') if others else '.'), ephemeral=True)
 
         async def invite_all(self, it):
             """One after the other: AutoAttack does one invite at a time and waits until it is accepted."""
@@ -3284,7 +3304,7 @@ def make_bot(cfg, game):
                     await self.run_commands(it, to, ['aa invite ' + act[2:]])
                 elif act == 'e:invite':
                     await self.invite_all(it)
-                elif act in ('e:home', 'e:stock'):
+                elif act in ('e:home', 'e:stock', 'e:update'):
                     await self.everyone(it, act[2:])
                 elif act.startswith('c:'):
                     await self.clean(it, act[2:])
@@ -3549,7 +3569,7 @@ def make_bot(cfg, game):
 
         def offline(self, name):
             s = game.statuses().get(name)
-            return None if s and age(s, time.time()) <= FRESH else '%s is offline, kupo.' % name
+            return None if s and age(s, time.time()) <= FRESH else '**%s** on %s is offline, or Bridge is not loaded in that game. Nothing was done, kupo.' % (name, PC)
 
         async def new_portrait(self, it, name):
             why = self.offline(name) or (None if PIL_OK else NO_PIL)
@@ -3714,14 +3734,40 @@ def make_bot(cfg, game):
                         except discord.HTTPException:   # another answer took its place
                             pass
                 NEWEST['at'] = self.next_cards = 0
-                if done is None:
-                    text = 'No answer from Bridge, kupo. In the game, try `//lua r bridge`.' if not step else 'It never finished, kupo. The last word was: %s' % step
+                # v1.35.0 (Mark, 12-31 13:39: "may not have two way communication ... it then said everything was updated"):
+                # not only what was said on the way, but what runs in the game now
+                asked, checked, end = time.time(), None, time.time() + 45
+                refused = bool(done and re.match(r'not now|still fighting|Bridge in the game is too old', done) or done and 'nothing was changed' in done)
+                if not refused and (done is not None or step):
+                    try:
+                        await it.edit_original_response(content='🔎 Looking what runs in the game now…')
+                    except discord.HTTPException:
+                        pass
+                    await asyncio.to_thread(look_newest)
+                    while time.time() < end:
+                        s = game.statuses().get(name) or {}
+                        if (s.get('updated') or 0) > asked + 3:
+                            checked = check_addons(s)
+                            if all(ok for ok, _ in checked) or time.time() > asked + 25:   # addons that reload need a moment
+                                break
+                        await asyncio.sleep(1)
+                head = '🔧 **Addons on %s**, %s\'s game' % (PC, name)
+                notes = fresh + [x for x in (done or '').split(' | ') if x and not re.search(r'is up to date$| loaded$', x)]
+                if checked is None and done is None and not step:
+                    text = '%s\n⚠️ Nothing was updated: Bridge in that game did not answer, kupo. Is it loaded there? In the game, try `//lua r bridge`.' % head
+                elif refused:
+                    text = '%s\n⚠️ Nothing was updated: %s' % (head, done) + ''.join('\n- ' + x for x in fresh)
+                elif checked is None:
+                    text = '%s\n⚠️ **Not confirmed:** the game has not answered since the update, kupo. It may hang or be closed; have a look at it.' % head + (
+                        '\nThe last word was: %s' % (done or step)[:600]) + ''.join('\n- ' + x for x in fresh)
                 else:
-                    text = '🔧 **Addons on %s**\n%s' % (PC, '\n'.join('- ' + first_up(x) for x in fresh + done.split(' | ')))
-                    if self.after and 'nothing was changed' not in done and not done.startswith('not now'):
-                        text += '\n- **%s** starts again now' % self.after
-                    if 'Bridge updated' in done:
-                        text += '\nThe bot restarts now; the card is fresh in about 30 seconds.'
+                    text = head + ('\n**Checked in the game: everything is up to date.**' if all(ok for ok, _ in checked) else '\n**Checked in the game: not everything is up to date.**') + ''.join(
+                        '\n' + l for _, l in checked) + ('\n\nWhat happened:\n' + '\n'.join('- ' + first_up(x) for x in notes) if notes else '')
+                if done is not None and self.after and not refused:
+                    text += '\n- **%s** starts again now' % self.after
+                if 'Bridge updated' in (done or ''):
+                    text += '\nThe bot restarts now; the card is fresh in about 30 seconds.'
+                text += '\n-# This was only for %s. Every PC has its own card, and one without Bridge has none.' % PC
                 more = {}
                 if not yes and done and done.startswith(('not now', 'still fighting')):
                     more['view'] = yes_view('Update anyway')

@@ -162,10 +162,12 @@ carry on by itself).
   v1.34.0  The status says how far the next Master Level is, and for the Tomb farm the camp, who is waited
            for and what this run gave. Bot: party buttons on the Friends page, a countdown to the next
            Domain Invasion dragon, a hung menu alert, Clean up.
+  v1.35.0  Bot: Update Addons looks in the game what runs afterwards and says which PC it was; Update everyone
+           on the Friends page, which shows whose addons are outdated.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.34.0'
+_addon.version = '1.35.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
