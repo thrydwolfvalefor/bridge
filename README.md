@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.38.1**
+Current version: **1.39.0**
 
 ## Install
 
@@ -195,6 +195,8 @@ Each PC's AutoAttack learns mob spots, IDs and respawn times, NM timers, navigat
 4. The next AutoAttack release merges the folder into the shipped data, and everyone gets it with `aa update`.
 
 **Domain Invasion news** goes to the same channel: when a PC hears about a dragon (Unity chat, or the kill itself), the bot posts it there: could appear soon, its monsters are up, is up, killed, each with the time and the spot on the map. Every PC's card shows the newest one of its own world. `"share_di": false` turns it off.
+
+**AutoAttack's log files** (v1.39.0, needs AutoAttack v9.98) go the same way, so that problems on any PC can be looked up in one place. Every 15 minutes a friend's bot sends only what is new in `autoattack/data/logs/`, zipped (about 25 KB an hour while farming); when little is new, once an hour; nothing new, nothing. The release PC puts the parts together in `mob data sync/logs/<character>/aa_<character>_<date>_<PC>.log`, adds its own logs once an hour, and keeps them for good (zipped after 30 days). The logs hold what AutoAttack did and the commands it was given, not tells or chat. `"share_logs": false` in a PC's `data/bot_config.json` turns it off there.
 
 Settings in `data/bot_config.json`: `learn_channel` (default `aa-learnings`) and `learn_sync_dir` (default: the usual OneDrive folder).
 

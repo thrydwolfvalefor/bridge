@@ -164,6 +164,7 @@ carry on by itself).
            Domain Invasion dragon, a hung menu alert, Clean up.
   v1.35.0  Bot: Update Addons looks in the game what runs afterwards and says which PC it was; Update everyone
            on the Friends page, which shows whose addons are outdated.
+  v1.39.0  Bot: AutoAttack's log files from every PC go through #aa-learnings to the release PC, kept there.
   v1.38.1  Bot: Home is green and stands right before GH full; Disband is in its old row.
   v1.38.0  Bot: a Disband button on the card and for each friend on the Friends page (aa disband).
   v1.37.0  Bot: an alert when the game's memory runs low. Each addon's memory also on a PC whose Windower doesn't
@@ -174,7 +175,7 @@ carry on by itself).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.38.1'
+_addon.version = '1.39.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

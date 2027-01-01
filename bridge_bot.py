@@ -12,6 +12,7 @@ with one bot (same token) or a bot each: a button is answered only by the PC tha
 import asyncio
 import getpass
 import glob
+import gzip
 import hashlib
 import importlib
 import importlib.util
@@ -113,6 +114,7 @@ DEFAULTS = {
     'learn_channel': 'aa-learnings',   # a private channel only the bot can see
     'learn_sync_dir': '',              # the release PC's sync folder ('' = the usual OneDrive one)
     'share_di': True,                  # v1.29.0: post Domain Invasion news there
+    'share_logs': True,                # v1.39.0: send AutoAttack's log files there
 }
 # v1.16.0 (Mark, 12-30 16:28: "a way to get all the learnings from Joe and Bugsy's PCs for auto attack
 # back to my PC ... mob locations, NM spawn timers, and IDs ... navigation points and tricks to get out
@@ -123,6 +125,94 @@ DEFAULTS = {
 LEARN_SYNC = r'C:\Users\thryd\OneDrive\Games\FFXI\mob data sync'
 LEARN_OK = re.compile(r'^(mobs_[A-Za-z]+_\d+\.lua|npcs_[A-Za-z]+_\d+\.txt|nav_[A-Za-z]+\.lua|navlearn_[A-Za-z]+\.lua|routes_[A-Za-z]+\.lua|nmlog_[A-Za-z0-9-]+_\d+\.txt)$')
 LEARN_EVERY = 3600
+# v1.39.0 (Mark, 01-01 12:45: "take the log files from the friends clients and load them into the AA Learnings
+# channel so that Mark's PC can download them ... light and not too heavy"): every 15 min only what was written
+# since the last post, as aalog_<PC>_<char>_<date>_<where it starts in the file>.log. Little new: once an hour.
+# The release PC puts the parts together in <sync folder>/logs/<char>/ and keeps them. Text only, never run.
+LOG_EVERY, LOG_LITTLE = 900, 30000
+LOG_FILE = re.compile(r'aa_([A-Za-z]+)_(\d{4}-\d\d-\d\d)\.log')
+LOG_PART = re.compile(r'aalog_([A-Za-z0-9-]+)_([A-Za-z]+)_(\d{4}-\d\d-\d\d)_(\d+)\.log')
+LOG_MOST, LOG_POST = 4 * 1024 * 1024, 12 * 1024 * 1024   # bytes of one log / of all logs in one post
+
+
+def log_parts(folder, sent, now):
+    """What is new in AutoAttack's logs: [(char, date, start, bytes)], and {file: where the next part starts}.
+    sent: that dict from the last time, None the first time (then only today's logs)."""
+    day = lambda t: time.strftime('%Y-%m-%d', time.localtime(t))
+    first, upto, parts, total = day(now if sent is None else now - 3 * 86400), {}, [], 0
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return [], dict(sent or {})
+    for n in names:
+        m = LOG_FILE.fullmatch(n)
+        if not m or m.group(1) == 'NoChar' or m.group(2) < first:
+            continue
+        at = (sent or {}).get(n, 0)
+        try:
+            size = os.path.getsize(os.path.join(folder, n))
+            if size < at:   # started again
+                at = 0
+            upto[n] = at
+            if size == at or total >= LOG_POST:
+                continue
+            start = max(at, size - LOG_MOST)   # very much at once: the newest part
+            with open(os.path.join(folder, n), 'rb') as f:
+                f.seek(start)
+                b = f.read(size - start)
+        except OSError:
+            continue
+        b = b[:b.rfind(b'\n') + 1]   # whole lines
+        if b:
+            parts.append((m.group(1), m.group(2), start, b))
+            upto[n], total = start + len(b), total + len(b)
+    return parts, upto
+
+
+def keep_logs(folder, pc, parts):
+    """The release PC: adds the parts to <folder>/<char>/aa_<char>_<date>_<PC>.log. parts.json says how far each
+    log is, so a part that comes twice is not added twice; what never came is said in the log."""
+    book = os.path.join(folder, 'parts.json')
+    have = load_json(book, {}) if parts else {}
+    for char, date, start, b in parts:
+        n = 'aa_%s_%s_%s.log' % (char, date, pc)
+        at = have.get(n, 0)
+        if start == 0 and at and len(b) < at:   # the log was started again there
+            with open(os.path.join(folder, char, n), 'rb') as f:
+                if f.read(200) != b[:200]:
+                    at = 0
+        if start + len(b) <= at:
+            continue
+        os.makedirs(os.path.join(folder, char), exist_ok=True)
+        with open(os.path.join(folder, char, n), 'ab') as f:
+            if start > at:
+                f.write(b'-- %d bytes not received --\r\n' % (start - at))
+            f.write(b[max(0, at - start):])
+        have[n] = start + len(b)
+        save_json(book, have)
+
+
+def pack_logs(folder, now, days=30):
+    """Logs older than 30 days: zipped (.gz) in <char>/<YYYY-MM>/, about a seventh of the size. Kept for good."""
+    old = time.strftime('%Y-%m-%d', time.localtime(now - days * 86400))
+    for p in glob.glob(os.path.join(glob.escape(folder), '*', 'aa_*.log')):
+        m = re.fullmatch(r'aa_[A-Za-z]+_(\d{4}-\d\d)(-\d\d)_[A-Za-z0-9-]+\.log', os.path.basename(p))
+        if not m or m.group(1) + m.group(2) >= old:
+            continue
+        d = os.path.join(os.path.dirname(p), m.group(1))
+        z = os.path.join(d, os.path.basename(p) + '.gz')
+        if os.path.exists(z):
+            continue
+        os.makedirs(d, exist_ok=True)
+        with open(p, 'rb') as f:
+            b = f.read()
+        with open(z + '.tmp', 'wb') as f:
+            f.write(gzip.compress(b))
+        with open(z + '.tmp', 'rb') as f:
+            good = gzip.decompress(f.read()) == b
+        if good:
+            os.replace(z + '.tmp', z)
+            os.remove(p)
 PORTRAITS = os.path.join(DATA, 'portraits')   # <Name>_<JOB>.png or <Name>.png; your own picture works too
 GEAR_SETS = {'now': 'Wearing now', 'tp': 'TP', 'ws': 'Weapon skill', 'idle': 'Idle'}
 NO_PIL = 'Pictures need Pillow. In the bot\'s folder run: py -3 -m pip install pillow'
@@ -2903,7 +2993,18 @@ def make_bot(cfg, game):
                 return
             sync = cfg.get('learn_sync_dir') or LEARN_SYNC
             collect = os.path.isdir(sync)
-            self.state['learn_t'] = now + (900 if collect else LEARN_EVERY)
+            self.state['learn_t'] = now + LOG_EVERY
+            logs = os.path.join(sync, 'logs')
+            log_dir = os.path.join(game.data, '..', '..', 'autoattack', 'data', 'logs')
+            if collect and cfg['share_logs'] and now > self.state.get('logs_own', 0) + LEARN_EVERY - 60:   # this PC's own logs go in the same place
+                self.state['logs_own'] = now
+                mine, upto = await asyncio.to_thread(log_parts, log_dir, self.state.get('logs'), now)
+                await asyncio.to_thread(keep_logs, logs, PC, mine)
+                self.state['logs'] = upto
+                if now > self.state.get('logs_packed', 0) + 86400:
+                    self.state['logs_packed'] = now
+                    await asyncio.to_thread(pack_logs, logs, now)
+                save_json(STATE, self.state)
             ch = self.learn_chan()
             if not ch:
                 return
@@ -2911,6 +3012,7 @@ def make_bot(cfg, game):
             if collect:
                 after = self.state.get('learn_after')
                 got = 0
+                new_logs = []
                 async for m in ch.history(limit=200, after=discord.Object(after) if after else None, oldest_first=True):
                     self.state['learn_after'] = m.id
                     if not m.content.startswith('AA learnings from ') or m.content.startswith('AA learnings from %s ' % PC):
@@ -2924,6 +3026,12 @@ def make_bot(cfg, game):
                             continue
                         for zi in z.infolist():
                             n = os.path.basename(zi.filename)
+                            part = LOG_PART.fullmatch(n)
+                            if part:
+                                if zi.file_size <= LOG_MOST:
+                                    await asyncio.to_thread(keep_logs, logs, part.group(1), [(part.group(2), part.group(3), int(part.group(4)), z.read(zi))])
+                                    new_logs.append(part.group(2))
+                                continue
                             if not LEARN_OK.match(n) or zi.file_size > 2 * 1024 * 1024:
                                 continue
                             d = os.path.join(sync, 'nm_log') if n.startswith('nmlog_') else sync
@@ -2934,6 +3042,8 @@ def make_bot(cfg, game):
                 save_json(STATE, self.state)
                 if got:
                     log.info('AA learnings: %d file(s) from other PCs into %s.', got, sync)
+                if new_logs:
+                    log.info('AA logs: %d new part(s) from other PCs (%s).', len(new_logs), ', '.join(sorted(set(new_logs))))
                 return
             # a friend's PC: what changed goes out
             files = []
@@ -2945,26 +3055,37 @@ def make_bot(cfg, game):
             for n in (os.listdir(ld) if os.path.isdir(ld) else ()):
                 if re.fullmatch(r'\d+\.txt', n):
                     files.append((os.path.join(ld, n), 'nmlog_%s_%s' % (PC, n)))
-            if not files:
-                return
             sig = ';'.join('%s:%d:%d' % (n, os.path.getsize(p), os.path.getmtime(p)) for p, n in sorted(files, key=lambda x: x[1]))
-            if sig == self.state.get('learn_sig'):
+            if sig == self.state.get('learn_sig') or now < self.state.get('learn_sent', 0) + LEARN_EVERY - 60:
+                files = []   # nothing new, or sent within the hour
+            # v1.39.0: the logs, only what is new in them
+            parts, upto = await asyncio.to_thread(log_parts, log_dir, self.state.get('logs'), now) if cfg['share_logs'] else ([], {})
+            if not files and sum(len(x[3]) for x in parts) < LOG_LITTLE and now < self.state.get('logs_sent', 0) + LEARN_EVERY - 60:
+                parts = []
+            if not files and not parts:
                 return
             b = io.BytesIO()
             with zipfile.ZipFile(b, 'w', zipfile.ZIP_DEFLATED) as z:
                 for p, n in files:
                     if os.path.getsize(p) <= 2 * 1024 * 1024:
                         z.write(p, n)
+                for char, date, start, text in parts:
+                    z.writestr('aalog_%s_%s_%s_%d.log' % (PC, char, date, start), text)
             if b.tell() > 8 * 1024 * 1024:
                 log.warning('AA learnings: %d KB is too big for one post.', b.tell() // 1024)
                 return
+            size = b.tell()
             b.seek(0)
             who = ', '.join(cfg['characters']) or 'this PC'
-            await ch.send('AA learnings from %s (%s): %d file%s.' % (PC, who, len(files), '' if len(files) == 1 else 's'),
+            count = len(files) + len(parts)
+            await ch.send('AA learnings from %s (%s): %d file%s%s.' % (PC, who, count, '' if count == 1 else 's', ', logs too' if parts else ''),
                           file=discord.File(b, 'aa-learnings-%s-%s.zip' % (PC, time.strftime('%Y%m%d-%H%M'))), silent=True)
-            self.state['learn_sig'] = sig
+            if files:
+                self.state['learn_sig'], self.state['learn_sent'] = sig, now
+            if parts:   # only now: a post that failed goes out again next time
+                self.state['logs'], self.state['logs_sent'] = upto, now
             save_json(STATE, self.state)
-            log.info('AA learnings: %d file(s) posted to #%s.', len(files), ch.name)
+            log.info('AA learnings: %d file(s) posted to #%s (%d KB).', count, ch.name, (size + 1023) // 1024)
 
         async def tick(self, now):
             st = game.statuses()
