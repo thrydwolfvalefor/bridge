@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.37.0**
+Current version: **1.38.0**
 
 ## Install
 
@@ -82,7 +82,9 @@ The status file holds:
 
 **Home** warps the character home with AutoAttack's `aa warp`: the Warp spell if it can cast it, else the Warp Ring. If a farm is running, it asks first, then stops the farm. It doesn't warp in the middle of a fight.
 
-**Stock Up** sends `aa buy stockup` (AutoAttack v9.29 or newer): the character travels to the shops and buys what is missing of 36 Prism Powder, 36 Silent Oil, 36 Red Curry Buns, 1 Instant Warp and 1 Instant Reraise III. If a farm is running, it asks first, then stops the farm. It only works for your `characters` and `farmers`.
+**Disband** sends `aa disband`: a party of one that blocks invites is dropped at once, for example when a friend is away from the keyboard. With other players, Trusts or a farm it asks first. It doesn't disband in the middle of a fight.
+
+**Stock Up** sends `aa buy stockup` (AutoAttack v9.29 or newer): the character travels to the shops and buys what is missing of 36 Prism Powder, 36 Silent Oil, 36 Red Curry Buns, 1 Instant Warp and 1 Instant Reraise III, and (AutoAttack v9.84) gets a new Emporox's Ring when it is gone or empty. If a farm is running, it asks first, then stops the farm. It only works for your `characters` and `farmers`.
 
 **Shutdown** asks once, then the game does it by itself, with or without Discord: it finishes the fight at hand (3 minutes at most) and stops AutoAttack, warps out, goes to the Mog Garden, waits until everything has loaded, and closes the game with `/shutdown` (sent again every few seconds while the game refuses it). If the garden can't be reached, it closes in a town; out in the field it gives up and you get an alert. Pressing it again offers to cancel. In game: `//bridge shutdown` and `//bridge shutdown cancel`. It needs AutoAttack for the trips.
 
@@ -90,7 +92,7 @@ The status file holds:
 
 **Vorseals** shows your silt, Escha kills and dragon totals, which tiers can be bought and how far the next ones are. Bridge reads them without opening a menu when you stand still next to Affi, Dremi or Shiftrix and the Register of Deeds (once per visit; not while you have one of them targeted, and never while AutoAttack farms or fights). **Unstick** closes a menu the character hangs in (`aa nav unstick`). The menu under it shows what unlocks more of each: the missions, quests, titles and NMs still to do, from FindAll's quest log, the book and BG Wiki's list (`vorseals.py`).
 
-**Friends** shows everyone whose PC runs Bridge and this bot on the server: job, place, what they are doing, farm progress, EP/hr, or since when they are offline. It reads the cards the PCs post, only in channels that whoever presses it can see too. Under the list, each friend who is online has **Home**, **Stock Up** and **Invite**. Home and Stock Up go to the friend's PC, whose own list of allowed users decides; Invite makes your character here invite the friend (`aa invite <name>`). Under them, **Invite all**, **Everyone home**, **Everyone stock up** (Bridge 1.34 on the friends' PCs) and **Update everyone** (1.35); these three ask first. The list also shows whose addons are outdated or not loaded.
+**Friends** shows everyone whose PC runs Bridge and this bot on the server: job, place, what they are doing, farm progress, EP/hr, or since when they are offline. It reads the cards the PCs post, only in channels that whoever presses it can see too. Under the list, each friend who is online has **Home**, **Stock Up**, **Disband** and **Invite**. The first three go to the friend's PC, whose own list of allowed users decides; Invite makes your character here invite the friend (`aa invite <name>`). Under them, **Invite all**, **Everyone home**, **Everyone stock up** (Bridge 1.34 on the friends' PCs) and **Update everyone** (1.35); these three ask first. The list also shows whose addons are outdated or not loaded.
 
 **Clean up** shows what has piled up in the Windower folder (AutoAttack backups and GardenHelper packet logs older than 7 days, chat logs and screenshots older than 60) and moves it to the Recycle Bin, a button for each kind.
 

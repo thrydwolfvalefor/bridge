@@ -51,7 +51,7 @@ QUIET = 300         # s without alerts for a character after a command from Disc
 EXIT_SETUP, EXIT_RESTART = 3, 75
 
 # "farm": "di" starts the Domain Invasion farm, "home" warps home,
-# "stockup" buys supplies, "fight" is aa fight (all ask first when a farm is running).
+# "stockup" buys supplies, "fight" is aa fight, "disband" ends the party (all ask first when a farm is running).
 # {farm} = the last farm AA reported (or the last "aa farm ..." sent from Discord).
 # "show": farm / party / gear answer from the status files without sending anything to the game;
 # screen and portrait take screenshots; update loads and updates the addons.
@@ -74,6 +74,7 @@ BUTTONS = [
     {'label': 'Stock Up', 'style': 'blue', 'farm': 'stockup', 'row': 1},
     {'label': 'Vorseals', 'style': 'blue', 'show': 'vorseals', 'row': 1},
     {'label': 'Friends', 'style': 'blue', 'show': 'friends', 'row': 2},
+    {'label': 'Disband', 'style': 'blue', 'farm': 'disband', 'row': 2},
     # garden and mules
     {'label': 'GH full', 'style': 'green', 'commands': ['gh full'], 'row': 2},
     {'label': 'ML smart', 'style': 'green', 'commands': ['ml smart'], 'not_on': FRIENDS, 'row': 2},
@@ -3260,7 +3261,7 @@ def make_bot(cfg, game):
             for r, c in enumerate(on[:4]):
                 who = cfg['nicknames'].get(c['name'], c['name'])
                 for label, to in (('Home', 'bridge|%s|%s|b:home' % (c['pc'], c['name'])), ('Stock Up', 'bridge|%s|%s|b:stockup' % (c['pc'], c['name'])),
-                                  ('Invite', cid(ALL, 'i:' + c['name']))):
+                                  ('Disband', 'bridge|%s|%s|b:disband' % (c['pc'], c['name'])), ('Invite', cid(ALL, 'i:' + c['name']))):
                     if len(to) <= 100:
                         v.add_item(discord.ui.Button(label='%s: %s' % (who[:20], label), row=r, custom_id=to,
                                                      style=discord.ButtonStyle.success if label == 'Invite' else discord.ButtonStyle.primary))
@@ -3488,6 +3489,8 @@ def make_bot(cfg, game):
                         await self.leave_farm(it, name, i, yes, 'aa fight', 'start aa fight')
                     elif b.get('farm') == 'stockup':
                         await self.leave_farm(it, name, i, yes, 'aa buy stockup', 'go shopping')
+                    elif b.get('farm') == 'disband':
+                        await self.disband(it, name, i, yes)
                     elif b.get('farm') == 'update_aa':
                         await self.update_addons(it, seen, i, yes)   # an own list of buttons from before v1.14
                     elif b.get('show') == 'gear':
@@ -4550,6 +4553,24 @@ def make_bot(cfg, game):
                 await self.run_commands(it, name, [self.stop_farm(a), 'wait 3', cmd])
                 return
             await self.run_commands(it, name, [cmd])
+
+        async def disband(self, it, name, i, yes):
+            """v1.38.0 (Mark, 01-01 03:22: "when the friend is AFK and a leader of a single party, we can use that to
+            drop his party of 1"). Alone: at once. With other players, Trusts or a farm: asks first."""
+            now = time.time()
+            s = game.statuses().get(name) or {}
+            f, a = farm_info(s, now), s.get('aa') or {}
+            farm = bool(f and f['running'] and f['age'] < 90) or a.get('mode') == 'farm'
+            with_him = s.get('party') or []
+            if age(s, now) <= FRESH and not yes and (farm or with_him):
+                who = [cfg['nicknames'].get(p.get('name'), p.get('name')) for p in with_him if not p.get('trust')]
+                what = ' and '.join((['a farm'] if farm else []) + (['a party with ' + ', '.join('**%s**' % x for x in who)] if who else ['Trusts out'] if with_him else []))
+                v = discord.ui.View(timeout=None)
+                v.add_item(discord.ui.Button(label='Yes, disband', style=discord.ButtonStyle.danger, custom_id=cid(name, 'y:' + keys[i])))
+                await it.response.send_message('**%s** has %s. %sOK?' % (name, what, ('The farm stops. ' if farm else '') + (
+                    'The leader breaks up the whole party; anyone else only leaves it. ' if who else 'The Trusts go too. ' if with_him else '')), view=v, ephemeral=True)
+                return
+            await self.run_commands(it, name, ([self.stop_farm(a), 'wait 3'] if farm else []) + ['aa disband'])
 
         async def farm_status(self, it, name):
             now = time.time()
