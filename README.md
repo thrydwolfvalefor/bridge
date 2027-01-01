@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.35.0**
+Current version: **1.36.0**
 
 ## Install
 
@@ -95,6 +95,8 @@ The status file holds:
 **Clean up** shows what has piled up in the Windower folder (AutoAttack backups and GardenHelper packet logs older than 7 days, chat logs and screenshots older than 60) and moves it to the Recycle Bin, a button for each kind.
 
 **Inventory** lists everything in the main inventory and the treasure pool: what GardenHelper does with it now, and what Claude advises, with the reason. Choose what to show, pick items, then **Save…**, **Sell**, **Drop**, **Drop when full** (only while farming with 5 or fewer free slots; otherwise its rule stays) or **Send…** (mailed as soon as there is 1; the other button takes any name and number). **Save…** also asks for the bag (`store_bag`) and whether to pull the item out of your other bags (`PullFromBags`); GardenHelper moves things at its `gh org` step, at the end of `gh full`, or at once with **Save and put away now**. **Claude's advice** does what is advised for each picked item. **Undo** takes the last change back, but not items that are gone. It asks again before dropping gear, Rare/Ex items or anything worth keeping. The rules go into GardenHelper's item table, which counts for all your characters; a copy of each day's first state is in `data/item_table_backups/`. The advice comes from `item_notes.txt`, which Claude worked out from NPC prices, recipes (both from the LandSandBoat project, so about right) and NM pop items; it doesn't know auction prices.
+
+**Game memory** at the bottom of the card, next to the PC's name: how much of its 2 or 4 GB the game uses, and how much is left until it gets risky (the last 250 MB). The game is a 32-bit program, so this limit has nothing to do with how much memory the PC has. 🟢 500 MB or more left, 🟡 less, 🔴 restart the game soon. Under it, how much of that each addon uses, in MB (those under 1 MB together). Bridge asks Windower for that list twice an hour; it needs Windower's `console.log`.
 
 **Update Addons** is for the PC of the card only. When it is done, the bot looks at what really runs in the game and says so for each addon; when the game doesn't answer any more, it says that instead. It first installs the addons that aren't on the PC at all (from their GitHub repositories, into Windower's `addons` folder; files that exist are never touched). An addon from before it could update itself is brought up to date the same way: its program files are replaced (the old ones go to its `backups` folder), your settings and everything in `data` stay. Then it sends `bridge update all` and shows what it did, addon by addon. If a farm is running or the character is fighting, it says so with the HP and asks first; **Yes** goes ahead (`bridge update all now`): a fight gets 20 seconds to end, the farm is stopped, and only a fight below 50% HP holds it back (2 minutes at most). Any other "not now" comes with an **Update anyway** button. When Bridge itself was updated, the bot restarts. What was running before goes on afterwards: a farm, `aa fight`, `aa pull` or `aa assist`.
 

@@ -965,7 +965,9 @@ def foot(s, on=True):
         if not have:
             continue
         (wait if not new else old if ver_key(have) < ver_key(new) else ok).append(name)
-    return '\n'.join([PC] + ['%s: %s' % (t, ', '.join(l)) for t, l in (
+    mem = memory_text(MEMORY.get((s or {}).get('name'))) if on else ''
+    each = addons_text(MEMORY.get('addons') or {}) if mem else ''
+    return '\n'.join([PC + (' · ' + mem if mem else '')] + ([each] if each else []) + ['%s: %s' % (t, ', '.join(l)) for t, l in (
         ('🔴 Not loaded', off), ('🟡 Outdated', old), ('🟢 Updated', ok), ('⚪ Not checked yet', wait)) if l])
 
 
@@ -1457,10 +1459,8 @@ def gear_grid(ffxi, gear):
     return im
 
 
-def ffxi_window(name):
-    """The game window of a character: (handle, None), or (None, why). Windows only."""
-    if sys.platform != 'win32':
-        return None, 'this is not Windows'
+def ffxi_windows():
+    """Every game window: [(handle, title, process id, path of the program)]. Windows only."""
     import ctypes
     from ctypes import wintypes as w
     u = ctypes.WinDLL('user32', use_last_error=True)
@@ -1469,34 +1469,160 @@ def ffxi_window(name):
     k = ctypes.WinDLL('kernel32', use_last_error=True)
     k.OpenProcess.restype, k.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
 
-    def exe(h):   # the program a window belongs to
+    def program(h):   # the one a window belongs to
         pid = w.DWORD()
         u.GetWindowThreadProcessId(w.HWND(h), ctypes.byref(pid))
         p = k.OpenProcess(0x1000, False, pid.value)
         if not p:
-            return ''
+            return pid.value, ''
         b, n = ctypes.create_unicode_buffer(1024), w.DWORD(1024)
         k.QueryFullProcessImageNameW(w.HANDLE(p), 0, b, ctypes.byref(n))
         k.CloseHandle(w.HANDLE(p))
-        return b.value.replace('/', '\\').split('\\')[-1].lower()
+        return pid.value, b.value.replace('/', '\\')
 
     @proc
     def each(h, _):
         b = ctypes.create_unicode_buffer(256)
         u.GetClassNameW(w.HWND(h), b, 256)
-        if u.IsWindowVisible(w.HWND(h)) and (b.value.lower() == 'ffxiclass' or exe(h) == 'pol.exe'):
-            u.GetWindowTextW(w.HWND(h), b, 256)
-            found.append((h, b.value))
+        if u.IsWindowVisible(w.HWND(h)):
+            pid, path = program(h)
+            if b.value.lower() == 'ffxiclass' or path.split('\\')[-1].lower() == 'pol.exe':
+                u.GetWindowTextW(w.HWND(h), b, 256)
+                found.append((h, b.value, pid, path))
         return True
     u.EnumWindows(each, 0)
-    mine = [h for h, t in found if t.strip().lower() == name.lower()]
-    if not mine and len(found) == 1:
-        mine = [found[0][0]]
+    return found
+
+
+def his_window(found, name):
+    """The character's own among them; a single one is his, too."""
+    return next((x for x in found if x[1].strip().lower() == name.lower()), found[0] if len(found) == 1 else None)
+
+
+def ffxi_window(name):
+    """The game window of a character: (handle, None), or (None, why). Windows only."""
+    if sys.platform != 'win32':
+        return None, 'this is not Windows'
+    import ctypes
+    from ctypes import wintypes as w
+    u = ctypes.WinDLL('user32', use_last_error=True)
+    found = ffxi_windows()
+    mine = [x[0] for x in [his_window(found, name)] if x]
     if not mine:
-        return None, "I can't find %s's game window (windows: %s)" % (name, ', '.join(t for _, t in found) or 'none')
+        return None, "I can't find %s's game window (windows: %s)" % (name, ', '.join(x[1] for x in found) or 'none')
     if u.IsIconic(w.HWND(mine[0])):
         return None, 'the game is minimized'
     return mine[0], None
+
+
+# v1.36.0 (Mark, 12-31 20:06: "how much memory the game is taking and how much extra memory is left until
+# possible issues"). The game is a 32-bit program: it runs out at 2 GB of addresses, or at 4 GB when its
+# pol.exe is marked for that, however much the PC has. It crashed from about 250 MB before the end on.
+MEMORY = {}   # character: (MB used, MB it can have or None)
+MEM_EDGE = 250
+
+
+def can_have(path):
+    """2048 or 4096 (MB), from the program file; None = can't tell."""
+    try:
+        with open(path, 'rb') as f:
+            b = f.read(4096)
+        pe = int.from_bytes(b[60:64], 'little')
+        return (4096 if b[pe + 22] & 0x20 else 2048) if b[pe:pe + 4] == b'PE\0\0' else None
+    except (OSError, IndexError):
+        return None
+
+
+def addresses_used(pid):
+    """MB of addresses a program uses, as Windows counts them (the number AutoAttack's POL-MEM has)."""
+    import ctypes
+    from ctypes import wintypes as w
+    k, n = ctypes.WinDLL('kernel32', use_last_error=True), ctypes.WinDLL('ntdll')
+    k.OpenProcess.restype, k.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
+    k.CloseHandle.argtypes = [w.HANDLE]
+    n.NtQueryInformationProcess.restype = ctypes.c_long
+    n.NtQueryInformationProcess.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.ULONG, ctypes.c_void_p]
+    p = k.OpenProcess(0x1000, False, pid)
+    if not p:
+        return None
+    try:
+        v = (ctypes.c_size_t * 11)()   # VM_COUNTERS: the most addresses ever, the addresses now, ...
+        return v[1] / 1048576 if n.NtQueryInformationProcess(p, 3, v, ctypes.sizeof(v), None) == 0 and v[1] else None
+    finally:
+        k.CloseHandle(p)
+
+
+def aa_memory():
+    """What AutoAttack wrote down in the last 40 minutes, when Windows doesn't tell us."""
+    p = os.path.join(ADDON_DIR, 'autoattack', 'data', 'aa_pol_memory.txt')
+    try:
+        if time.time() - os.path.getmtime(p) > 2400:
+            return None
+        with open(p, encoding='utf-8', errors='replace') as f:
+            t = f.read()
+    except OSError:
+        return None
+    m, laa = re.search(r'^\d+ \d+ \d+ (\d+) self\s*$', t, re.M), re.search(r'^laa ([01])', t, re.M)
+    return m and (int(m.group(1)) / 1048576, {'1': 4096, '0': 2048}[laa.group(1)] if laa else None)
+
+
+def game_memory(name):
+    try:
+        x = his_window(ffxi_windows(), name) if sys.platform == 'win32' else None
+        used = addresses_used(x[2]) if x else None
+        if used:
+            return used, can_have(x[3]) or (4096 if used > 2048 else None)
+    except Exception as e:   # only a number on the card: it must never stop the card
+        if not MEMORY.get('failed'):
+            log.warning('Game memory: %s: %s', type(e).__name__, e)
+        MEMORY['failed'] = True
+    return aa_memory()
+
+
+def addon_memory(now):
+    """The newest 'lua memory' list in Windower's console.log: {addon: MB}; {} when older than 45 minutes."""
+    p = os.path.join(ADDON_DIR, '..', 'console.log')
+    try:
+        if now - os.path.getmtime(p) > 2700:
+            return {}
+        with open(p, 'rb') as f:
+            f.seek(max(0, os.path.getsize(p) - 300000))
+            t = f.read().decode('utf-8', 'replace')
+    except OSError:
+        return {}
+    i = t.rfind('Addon memory usage:')
+    m = re.search(r'(\d\d):(\d\d):\d\d [^\n]*$', t[:i]) if i >= 0 else None
+    at = time.localtime(now)
+    if not m or (at.tm_hour * 60 + at.tm_min - int(m.group(1)) * 60 - int(m.group(2))) % 1440 > 45:
+        return {}
+    out = {}
+    for l in t[i:].splitlines()[1:]:
+        m = re.search(r'>\s+(.+?)\s+Memory:\s*([\d.]+) (KB|MB|GB|B)\b', l)
+        if m:
+            out[m.group(1)] = float(m.group(2)) * {'B': 1e-6, 'KB': 1 / 1024, 'MB': 1, 'GB': 1024}[m.group(3)]
+        elif out:
+            break
+    return out
+
+
+def addons_text(l):
+    """The biggest by name, the small ones together: one line."""
+    big = sorted(((v, k) for k, v in l.items() if v >= 1), reverse=True)[:7]
+    rest = len(l) - len(big)
+    return l and '🧩 Addons %d MB: ' % round(sum(l.values())) + ' · '.join(
+        ['%s %d' % ('FindAll' if k == 'findAll' else k, round(v)) for v, k in big] + (['%d small %d' % (rest, round(sum(l.values()) - sum(v for v, _ in big)))] if rest else [])) or ''
+
+
+def memory_text(m):
+    if not m:
+        return ''
+    used, most = m
+    if not most:
+        return '🧠 Game memory: %.1f GB' % (used / 1024)
+    left = most - MEM_EDGE - used
+    t = '%.1f GB' % (left / 1024) if left >= 1024 else '%d MB' % (left // 10 * 10)
+    return '%s Game memory: %.1f of %d GB, ' % ('🟢' if left >= 500 else '🟡' if left >= 50 else '🔴', used / 1024, most // 1024) + (
+        t + ' left until possible issues' if left >= 50 else 'restart the game soon')
 
 
 def grab(name):
@@ -2876,6 +3002,9 @@ def make_bot(cfg, game):
             # one card for this PC: whoever is logged in. A second one only for a second game window.
             top, extra = self.on_top(st, now)
             slot = own[0] if own else 'pc'
+            for n in [x for x in (top, extra) if x]:
+                MEMORY[n] = await asyncio.to_thread(game_memory, n)
+            MEMORY['addons'] = await asyncio.to_thread(addon_memory, now) if top and not extra else {}   # the log doesn't say whose
             if top:
                 await self.show(slot, top, st.get(top), now)
             if extra:

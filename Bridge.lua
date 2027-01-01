@@ -164,10 +164,13 @@ carry on by itself).
            Domain Invasion dragon, a hung menu alert, Clean up.
   v1.35.0  Bot: Update Addons looks in the game what runs afterwards and says which PC it was; Update everyone
            on the Friends page, which shows whose addons are outdated.
+  v1.36.0  Bot: the game's memory and each addon's at the bottom of the card (Bridge asks Windower for the
+           list, lua memory, twice an hour; it goes to the console). Less work for each chat line, and memory is
+           collected sooner.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.35.0'
+_addon.version = '1.36.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -184,6 +187,8 @@ function Z.heard(s)
     if s:find('You cannot use that command', 1, true) then Z.no = 'busy'
     elseif s:find('close the currently open window', 1, true) then Z.no = 'window' end
 end
+collectgarbage('setpause', 120)   -- v1.36.0, as AutoAttack has it
+collectgarbage('setstepmul', 300)
 local DIR = windower.addon_path .. 'data/'
 
 local function mkdirs()
@@ -912,6 +917,7 @@ function VR.di_word(boss, stage, spot)
     end
 end
 function VR.di_heard(text)
+    if not text:find('Apururu', 1, true) and not text:find(' defeats ', 1, true) then return end   -- nearly every line
     local t = text:gsub('[%c\127-\255]', ' '):gsub('%s+', ' ')
     if t:match('^%W*Apururu%W') then
         local b, at = t:match('says that (.-) could appear around (%S*)')
@@ -1294,6 +1300,16 @@ function M.items()
     M.ring, M.ring_t = VR.ring(all), now
     return {inventory = all.inventory, treasure = all.treasure, gil = all.gil, ring = M.ring}
 end
+-- v1.36.0 (Mark, 12-31 20:12: "a list of memory per per add-on"): Windower writes that list to its console, and
+-- the console to console.log, where the bot reads it. Without that file nothing is asked.
+function M.ask_memory()
+    local now = os.clock()
+    M.mem_next = M.mem_next or now + 60
+    if now < M.mem_next then return end
+    M.mem_next = now + 1800
+    local f = io.open((windower.windower_path or '') .. 'console.log', 'r')
+    if f then f:close(); windower.send_command('lua memory') end
+end
 local function build_status()
     local p = windower.ffxi.get_player()
     if not p then return nil end
@@ -1353,6 +1369,7 @@ local function build_status()
     S.dragons = dr_status(p.name)   -- v1.5.1
     S.vorseals = VR.status(p.name)   -- v1.23.0
     S.domain, S.emp_ring = VR.dp_status(p.name), items.ring   -- v1.28.0
+    M.ask_memory()
     S.di, S.world = VR.di, VR.world(info.server)   -- v1.29.0
     S.gear, S.ffxi_path = gear_status(p.status), windower.ffxi_path   -- v1.6.0
     S.aa, S.gear_at = B.aa, M.at
