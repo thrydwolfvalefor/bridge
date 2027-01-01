@@ -166,6 +166,9 @@ carry on by itself).
            on the Friends page, which shows whose addons are outdated.
   v1.40.0  The Miasmal Counteragents you carry, for the farm lines of the card while you farm in Abyssea Attohwa.
            Bot: Send logs now -- that PC's AutoAttack logs at once to #aa-learnings, and MarksPC fetches them.
+  v1.43.0  Bot: while the character is dead, two red buttons instead of the card's top row, and with the alert:
+           Accept raise and Go home (AutoAttack v10.10: aa ko raise / aa ko home). Everyone's aa_config.lua and
+           ItemTable files as review copies on the release PC.
   v1.41.0  Bot: AutoAttack's trails (the ground walked, in 3D) go to #aa-learnings too and MarksPC takes them in;
            only the learning files that changed are sent (all of them once a day).
   v1.39.1  Bot: no OneDrive any more: learnings and logs from the other PCs are kept in autoattack/data/sync on
@@ -181,7 +184,7 @@ carry on by itself).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.41.0'
+_addon.version = '1.43.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

@@ -116,6 +116,7 @@ DEFAULTS = {
     'learn_sync_dir': '',              # its folder for that ('' = autoattack/data/sync)
     'share_di': True,                  # v1.29.0: post Domain Invasion news there
     'share_logs': True,                # v1.39.0: send AutoAttack's log files there
+    'share_configs': True,             # v1.43.0: and copies of aa_config.lua / ItemTable files, to be reviewed
 }
 # v1.16.0 (Mark, 12-30 16:28: "a way to get all the learnings from Joe and Bugsy's PCs for auto attack
 # back to my PC ... mob locations, NM spawn timers, and IDs ... navigation points and tricks to get out
@@ -140,6 +141,33 @@ LOGS_ACTS, LOGS_ASKED, LOGS_THERE = ('b:sendlogsnow', 'b:logs'), ', asked for no
 LOG_FILE = re.compile(r'aa_([A-Za-z]+)_(\d{4}-\d\d-\d\d)\.log')
 LOG_PART = re.compile(r'aalog_([A-Za-z0-9-]+)_([A-Za-z]+)_(\d{4}-\d\d-\d\d)_(\d+)\.log')
 LOG_MOST, LOG_POST = 4 * 1024 * 1024, 12 * 1024 * 1024   # bytes of one log / of all logs in one post
+
+
+# v1.43.0 (Mark, 01-01 15:32: "have clients send a copy of aa_config.lua file so that claude can review them", 15:35
+# "everyones seperate ItemTable_xxxx file just for reviewing, but not touching"): as conf_<PC>_<file>, when changed.
+# The release PC keeps them in <sync folder>/configs/<PC>/ (and the one before, .before). Nothing ever loads them
+# from there, no release takes them, and they never go back to anybody.
+CONF = re.compile(r'conf_([A-Za-z0-9-]+)_((?:aa_config|ItemTable(?:_[A-Za-z]+)?)\.lua)')
+
+
+def own_configs(addons):
+    """[(path, name)] of this PC's own settings files: AutoAttack's and GardenHelper's item tables."""
+    l = [os.path.join(addons, 'autoattack', 'aa_config.lua')] + sorted(glob.glob(os.path.join(glob.escape(os.path.join(addons, 'GardenHelper')), 'ItemTable*.lua')))
+    return [(p, os.path.basename(p)) for p in l if os.path.isfile(p) and CONF.fullmatch('conf_x_' + os.path.basename(p))]
+
+
+def keep_config(sync, pc, name, b):
+    p = os.path.join(sync, 'configs', pc, name)
+    try:
+        with open(p, 'rb') as f:
+            if f.read() == b:
+                return False
+        os.replace(p, p + '.before')
+    except FileNotFoundError:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, 'wb') as f:
+        f.write(b)
+    return True
 
 
 def log_parts(folder, sent, now):
@@ -2770,9 +2798,20 @@ def make_bot(cfg, game):
         rows[r] += 1
         return r
 
-    def controls(name):
+    def ko_buttons(name, v=None, rows=None):
+        """v1.43.0 (Mark, 01-01 15:17: "a button ... to be used when you're dead ... accept raise / go home")."""
+        v = v or discord.ui.View(timeout=None)
+        for label, act in (('Accept raise', 'x:raise'), ('Go home', 'x:home')):
+            v.add_item(discord.ui.Button(label=label, style=discord.ButtonStyle.danger, custom_id=cid(name, act), row=row({'row': 0}, v, rows) if rows is not None else None))
+        return v
+
+    def controls(name, dead=False):
         v, rows = discord.ui.View(timeout=None), Counter()
+        if dead:   # the farm and fight buttons of the top row are no use then, and 25 is Discord's most
+            ko_buttons(name, v, rows)
         for i, b in enumerate(buttons):
+            if dead and (b.get('row') == 0 or len(v.children) >= 24):
+                continue
             if name in b.get('not_on', ()) or b.get('only_on') and name not in b['only_on']:
                 continue
             v.add_item(discord.ui.Button(label=b['label'][:80], style=styles.get(b.get('style'), discord.ButtonStyle.secondary),
@@ -3104,6 +3143,11 @@ def make_bot(cfg, game):
                 self.state['logs'] = upto
                 await asyncio.to_thread(old_logs, logs, now)
                 save_json(STATE, self.state)
+            addons = os.path.normpath(os.path.join(game.data, '..', '..'))
+            if collect and cfg['share_configs']:
+                for p, n in own_configs(addons):
+                    with open(p, 'rb') as f:
+                        await asyncio.to_thread(keep_config, sync, PC, n, f.read())
             ch = self.learn_chan()
             if not ch:
                 return
@@ -3129,6 +3173,11 @@ def make_bot(cfg, game):
                                 if zi.file_size <= LOG_MOST:
                                     await asyncio.to_thread(keep_logs, logs, part.group(1), [(part.group(2), part.group(3), int(part.group(4)), z.read(zi))])
                                     new_logs.append(part.group(2))
+                                continue
+                            conf = CONF.fullmatch(n)
+                            if conf and zi.file_size <= 2 * 1024 * 1024:
+                                if await asyncio.to_thread(keep_config, sync, conf.group(1), conf.group(2), z.read(zi)):
+                                    log.info('Settings to review: %s of %s.', conf.group(2), conf.group(1))
                                 continue
                             if not LEARN_OK.match(n) or zi.file_size > 2 * 1024 * 1024:
                                 continue
@@ -3160,6 +3209,8 @@ def make_bot(cfg, game):
             for n in (os.listdir(ld) if os.path.isdir(ld) else ()):
                 if re.fullmatch(r'\d+\.txt', n):
                     files.append((os.path.join(ld, n), 'nmlog_%s_%s' % (PC, n)))
+            if cfg['share_configs']:
+                files += [(p, 'conf_%s_%s' % (PC, n)) for p, n in own_configs(addons)]
             sig = ';'.join('%s:%d:%d' % (n, os.path.getsize(p), os.path.getmtime(p)) for p, n in sorted(files, key=lambda x: x[1]))
             # v1.41.0 (Mark, 01-01 15:12: "make sure we're being efficient about all the files we're sending"): one new NPC
             # sent every zone's files (about 190) each hour -- now only the files whose size / time changed since they
@@ -3238,7 +3289,7 @@ def make_bot(cfg, game):
             self.maybe_portrait(st, now)
             if cfg['alerts']:
                 for text in self.watch.step(st, own, now):
-                    await self.alert(text, view=self.stock_up(text.who) if text.kind == 'low' else self.one_button(text.who, 'unstick') if text.kind == 'menu' else None, kind=text.kind)
+                    await self.alert(text, view=self.stock_up(text.who) if text.kind == 'low' else self.one_button(text.who, 'unstick') if text.kind == 'menu' else ko_buttons(text.who) if text.kind == 'dead' else None, kind=text.kind)
             if now >= self.next_plates:
                 self.next_plates = now + 60
                 await self.sortie(now)
@@ -3316,7 +3367,8 @@ def make_bot(cfg, game):
             pic = self.pic(name, s)
             stamp = (pic, os.path.getmtime(pic)) if pic else None
             e = card(name, s, now, bool(pic))
-            d = [x.to_dict() for x in e], stamp
+            dead = bool(s) and s.get('status') == 'dead' and age(s, now) <= FRESH
+            d = [x.to_dict() for x in e], stamp, dead
             # the picture goes up only when it is new; an edit without it keeps the one there
             files = {} if slot in self.up and self.up[slot] == stamp else {'attachments': [discord.File(pic, 'portrait.png')] if pic else []}
             mid = self.state['cards'].get(slot)
@@ -3324,12 +3376,12 @@ def make_bot(cfg, game):
                 return
             if mid:
                 try:
-                    await self.chan.get_partial_message(mid).edit(embeds=e, view=controls(name), **files)
+                    await self.chan.get_partial_message(mid).edit(embeds=e, view=controls(name, dead), **files)
                     self.shown[slot], self.up[slot] = d, stamp
                     return
                 except discord.NotFound:
                     pass
-            m = await self.chan.send(embeds=e, view=controls(name), silent=True, files=[discord.File(pic, 'portrait.png')] if pic else [])
+            m = await self.chan.send(embeds=e, view=controls(name, dead), silent=True, files=[discord.File(pic, 'portrait.png')] if pic else [])
             self.state['cards'][slot], self.shown[slot], self.up[slot] = m.id, d, stamp
             save_json(STATE, self.state)
 
@@ -3374,6 +3426,20 @@ def make_bot(cfg, game):
             v = discord.ui.View(timeout=None)
             v.add_item(discord.ui.Button(label=buttons[i]['label'], style=discord.ButtonStyle.primary, custom_id=cid(name, 'b:' + keys[i])))
             return v
+
+        async def ko(self, it, name, what):
+            """Accept raise / Go home: for the dead only, so an old alert can't send anybody home."""
+            s = game.statuses().get(name) or {}
+            why = self.offline(name)
+            if not why and s.get('status') != 'dead':
+                why = '**%s** is not dead (any more), kupo. Nothing was sent.' % name
+            v = (s.get('addons') or {}).get('AutoAttack')
+            if not why and (not v or ver_key(v) < ver_key('10.10')):
+                why = '**%s** needs AutoAttack 10.10 for this, kupo (%s). Press Update Addons once the character is up again.' % (name, 'it has ' + str(v) if v else "it isn't loaded")
+            if why:
+                await it.response.send_message(why, ephemeral=True)
+                return
+            await self.run_commands(it, name, ['aa ko ' + what], targets_too=True)
 
         async def unstick(self, it, name, i, yes):
             """The character hangs in a menu that isn't there: AutoAttack closes it (aa nav unstick)."""
@@ -3681,6 +3747,8 @@ def make_bot(cfg, game):
             try:
                 if act.startswith('t:') and it.user.id in self.targets():
                     await it.response.send_modal(TellBox(self, name, act[2:]))
+                elif act in ('x:raise', 'x:home') and (self.allowed(it.user.id) or it.user.id in self.targets()):
+                    await self.ko(it, name, act[2:])
                 elif not self.allowed(it.user.id):
                     log.info('REFUSED %s (%s) on %s', it.user, it.user.id, name)
                     await it.response.send_message("You're not on the list for %s. Its owner can add your user ID: `%d`" % (name, it.user.id), ephemeral=True)

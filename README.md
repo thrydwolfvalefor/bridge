@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.41.0**
+Current version: **1.43.0**
 
 ## Install
 
@@ -81,6 +81,8 @@ The status file holds:
 **Farm DI** starts AutoAttack's Domain Invasion farm (`aa farm beads`). If another farm is running, it asks first, then stops that one. In Command…, `farm di` and `farm beads` do the same. While that farm runs, the card also shows your dragon totals, once an NPC has told you them: ask for your totals while Bridge is loaded. They are kept in `data/dragons_<Character>.txt`, and kills after that talk show as +N.
 
 **Home** warps the character home with AutoAttack's `aa warp`: the Warp spell if it can cast it, else the Warp Ring. If a farm is running, it asks first, then stops the farm. It doesn't warp in the middle of a fight.
+
+**Accept raise** and **Go home** (red) are there only while the character is dead: on the card instead of its top row, and with the "has fallen" alert. Accept raise takes the raise that is offered, or the next one; Go home goes to the home point. They need AutoAttack v10.10.
 
 **Disband** sends `aa disband`: a party of one that blocks invites is dropped at once, for example when a friend is away from the keyboard. With other players, Trusts or a farm it asks first. It doesn't disband in the middle of a fight.
 
@@ -199,6 +201,8 @@ Each PC's AutoAttack learns mob spots, IDs and respawn times, NM timers, navigat
 **Domain Invasion news** goes to the same channel: when a PC hears about a dragon (Unity chat, or the kill itself), the bot posts it there: could appear soon, its monsters are up, is up, killed, each with the time and the spot on the map. Every PC's card shows the newest one of its own world. `"share_di": false` turns it off.
 
 **AutoAttack's log files** (v1.39.0, needs AutoAttack v9.98) go the same way, so that problems on any PC can be looked up in one place. Every 15 minutes a friend's bot sends only what is new in `autoattack/data/logs/`, zipped (about 25 KB an hour while farming); when little is new, once an hour; nothing new, nothing. The release PC puts the parts together in `autoattack/data/sync/logs/<character>/aa_<character>_<date>_<PC>.log`, adds its own logs once an hour, and keeps a month of them. The logs hold what AutoAttack did and the commands it was given, not tells or chat. `"share_logs": false` in a PC's `data/bot_config.json` turns it off there.
+
+**Settings to review** (v1.43.0): copies of a friend's `autoattack/aa_config.lua` and `GardenHelper/ItemTable*.lua` go the same way when they change, at most once an hour, into `autoattack/data/sync/configs/<PC>/` on the release PC, with the version before as `.before`. They are only for looking at: nothing loads them there, no release contains them, and nobody's own file is ever changed. `"share_configs": false` turns it off on a PC.
 
 Settings in `data/bot_config.json`: `learn_channel` (default `aa-learnings`) and `learn_keeper` (the release PC) and `learn_sync_dir` (its folder; default `autoattack/data/sync`).
 
