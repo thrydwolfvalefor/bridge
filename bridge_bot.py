@@ -126,7 +126,10 @@ DEFAULTS = {
 # in OneDrive before; what is newer there is still brought over (until AutoAttack v10.00 runs).
 # Only these file names are taken, none bigger than 2 MB; nothing in them is run.
 LEARN_OLD = r'C:\Users\thryd\OneDrive\Games\FFXI\mob data sync'
-LEARN_OK = re.compile(r'^(mobs_[A-Za-z]+_\d+\.lua|npcs_[A-Za-z]+_\d+\.txt|nav_[A-Za-z]+\.lua|navlearn_[A-Za-z]+\.lua|routes_[A-Za-z]+\.lua|nmlog_[A-Za-z0-9-]+_\d+\.txt)$')
+# v1.41.0 (Mark, 01-01 15:15: "We want all the trail files from all the clients to be sent to the AA learnings, and then
+# Mark's PC to pull them down and integrate them"): trails_<char>_<zone>.txt (AutoAttack 10.03+: the ground walked, in 3D)
+LEARN_OK = re.compile(r'^(mobs_[A-Za-z]+_\d+\.lua|npcs_[A-Za-z]+_\d+\.txt|nav_[A-Za-z]+\.lua|navlearn_[A-Za-z]+\.lua|routes_[A-Za-z]+\.lua|nmlog_[A-Za-z0-9-]+_\d+\.txt|trails_[A-Za-z]+_\d+\.txt)$')
+LEARN_FULL = 86400   # v1.41.0: only the files that changed go; all of them once a day (a lost post heals)
 LEARN_EVERY = 3600
 # v1.39.0 (Mark, 01-01 12:45: "take the log files from the friends clients and load them into the AA Learnings
 # channel so that Mark's PC can download them ... light and not too heavy"): every 15 min only what was written
@@ -3158,8 +3161,16 @@ def make_bot(cfg, game):
                 if re.fullmatch(r'\d+\.txt', n):
                     files.append((os.path.join(ld, n), 'nmlog_%s_%s' % (PC, n)))
             sig = ';'.join('%s:%d:%d' % (n, os.path.getsize(p), os.path.getmtime(p)) for p, n in sorted(files, key=lambda x: x[1]))
+            # v1.41.0 (Mark, 01-01 15:12: "make sure we're being efficient about all the files we're sending"): one new NPC
+            # sent every zone's files (about 190) each hour -- now only the files whose size / time changed since they
+            # last went out; every file once a day
+            fsig = {n: '%d:%d' % (os.path.getsize(p), os.path.getmtime(p)) for p, n in files}
+            full = now > self.state.get('learn_full', 0) + LEARN_FULL
+            sent_f = self.state.get('learn_files') or {}
             if sig == self.state.get('learn_sig') or not asked and now < self.state.get('learn_sent', 0) + LEARN_EVERY - 60:
                 files = []   # nothing new, or sent within the hour
+            elif not full:
+                files = [(p, n) for p, n in files if sent_f.get(n) != fsig[n]]
             # v1.39.0: the logs, only what is new in them
             parts, upto = await asyncio.to_thread(log_parts, log_dir, self.state.get('logs', {} if asked else None), now) if cfg['share_logs'] else ([], {})
             if not asked and not files and sum(len(x[3]) for x in parts) < LOG_LITTLE and now < self.state.get('logs_sent', 0) + LEARN_EVERY - 60:
@@ -3184,6 +3195,12 @@ def make_bot(cfg, game):
                           file=discord.File(b, 'aa-learnings-%s-%s.zip' % (PC, time.strftime('%Y%m%d-%H%M'))), silent=True)
             if files:
                 self.state['learn_sig'], self.state['learn_sent'] = sig, now
+                sent_f = dict(self.state.get('learn_files') or {})   # v1.41.0: what went out, file by file
+                for p, n in files:
+                    sent_f[n] = fsig.get(n)
+                self.state['learn_files'] = sent_f
+                if full:
+                    self.state['learn_full'] = now
             if parts:   # only now: a post that failed goes out again next time
                 self.state['logs'], self.state['logs_sent'] = upto, now
             save_json(STATE, self.state)
