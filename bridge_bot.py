@@ -12,7 +12,6 @@ with one bot (same token) or a bot each: a button is answered only by the PC tha
 import asyncio
 import getpass
 import glob
-import gzip
 import hashlib
 import importlib
 import importlib.util
@@ -112,23 +111,26 @@ DEFAULTS = {
     'show_gil': False, 'card_seconds': 15, 'buttons': None,
     # v1.16.0: AutoAttack's learning from every PC back to the one that builds the releases
     'learn_channel': 'aa-learnings',   # a private channel only the bot can see
-    'learn_sync_dir': '',              # the release PC's sync folder ('' = the usual OneDrive one)
+    'learn_keeper': 'MarksPC',         # the PC that keeps what comes in there and builds the releases
+    'learn_sync_dir': '',              # its folder for that ('' = autoattack/data/sync)
     'share_di': True,                  # v1.29.0: post Domain Invasion news there
     'share_logs': True,                # v1.39.0: send AutoAttack's log files there
 }
 # v1.16.0 (Mark, 12-30 16:28: "a way to get all the learnings from Joe and Bugsy's PCs for auto attack
 # back to my PC ... mob locations, NM spawn timers, and IDs ... navigation points and tricks to get out
-# of stuck areas"): a PC without the sync folder posts what its AutoAttack learned (autoattack/data/
-# sync + the NM log) to #aa-learnings once an hour when it changed; a PC with the sync folder (the one
-# that builds the releases) takes every new post there into that folder -- the next release ships it.
+# of stuck areas"): every PC posts what its AutoAttack learned (autoattack/data/sync + the NM log) to
+# #aa-learnings once an hour when it changed; the one that builds the releases (learn_keeper) takes every
+# new post there into its own autoattack/data/sync -- the next release ships it.
+# v1.39.1 (Mark, 01-01 12:52: "stop the OneDrive loading because no one else is using it"): that folder was
+# in OneDrive before; what is newer there is still brought over (until AutoAttack v10.00 runs).
 # Only these file names are taken, none bigger than 2 MB; nothing in them is run.
-LEARN_SYNC = r'C:\Users\thryd\OneDrive\Games\FFXI\mob data sync'
+LEARN_OLD = r'C:\Users\thryd\OneDrive\Games\FFXI\mob data sync'
 LEARN_OK = re.compile(r'^(mobs_[A-Za-z]+_\d+\.lua|npcs_[A-Za-z]+_\d+\.txt|nav_[A-Za-z]+\.lua|navlearn_[A-Za-z]+\.lua|routes_[A-Za-z]+\.lua|nmlog_[A-Za-z0-9-]+_\d+\.txt)$')
 LEARN_EVERY = 3600
 # v1.39.0 (Mark, 01-01 12:45: "take the log files from the friends clients and load them into the AA Learnings
 # channel so that Mark's PC can download them ... light and not too heavy"): every 15 min only what was written
 # since the last post, as aalog_<PC>_<char>_<date>_<where it starts in the file>.log. Little new: once an hour.
-# The release PC puts the parts together in <sync folder>/logs/<char>/ and keeps them. Text only, never run.
+# The release PC puts the parts together in <sync folder>/logs/<char>/, a month of them. Text only, never run.
 LOG_EVERY, LOG_LITTLE = 900, 30000
 LOG_FILE = re.compile(r'aa_([A-Za-z]+)_(\d{4}-\d\d-\d\d)\.log')
 LOG_PART = re.compile(r'aalog_([A-Za-z0-9-]+)_([A-Za-z]+)_(\d{4}-\d\d-\d\d)_(\d+)\.log')
@@ -192,27 +194,37 @@ def keep_logs(folder, pc, parts):
         save_json(book, have)
 
 
-def pack_logs(folder, now, days=30):
-    """Logs older than 30 days: zipped (.gz) in <char>/<YYYY-MM>/, about a seventh of the size. Kept for good."""
-    old = time.strftime('%Y-%m-%d', time.localtime(now - days * 86400))
+def old_logs(folder, now, days=31):
+    """Mark, 01-01 12:44: "one month of log files": older ones of the put-together logs go."""
+    first = time.strftime('%Y-%m-%d', time.localtime(now - days * 86400))
+    gone = set()
     for p in glob.glob(os.path.join(glob.escape(folder), '*', 'aa_*.log')):
-        m = re.fullmatch(r'aa_[A-Za-z]+_(\d{4}-\d\d)(-\d\d)_[A-Za-z0-9-]+\.log', os.path.basename(p))
-        if not m or m.group(1) + m.group(2) >= old:
-            continue
-        d = os.path.join(os.path.dirname(p), m.group(1))
-        z = os.path.join(d, os.path.basename(p) + '.gz')
-        if os.path.exists(z):
-            continue
-        os.makedirs(d, exist_ok=True)
-        with open(p, 'rb') as f:
-            b = f.read()
-        with open(z + '.tmp', 'wb') as f:
-            f.write(gzip.compress(b))
-        with open(z + '.tmp', 'rb') as f:
-            good = gzip.decompress(f.read()) == b
-        if good:
-            os.replace(z + '.tmp', z)
+        m = re.fullmatch(r'aa_[A-Za-z]+_(\d{4}-\d\d-\d\d)_[A-Za-z0-9-]+\.log', os.path.basename(p))
+        if m and m.group(1) < first:
             os.remove(p)
+            gone.add(os.path.basename(p))
+    if gone:
+        book = os.path.join(folder, 'parts.json')
+        save_json(book, {k: v for k, v in load_json(book, {}).items() if k not in gone})
+
+
+def from_onedrive(old, sync):
+    """v1.39.1: learnings that are newer in the old OneDrive folder: copied over, nothing is deleted there."""
+    n = 0
+    for sub in ('', 'nm_log'):
+        try:
+            names = os.listdir(os.path.join(old, sub))
+        except OSError:
+            continue
+        for x in names:
+            a, b = os.path.join(old, sub, x), os.path.join(sync, sub, x)
+            if LEARN_OK.match(x) and (not os.path.exists(b) or os.path.getmtime(a) > os.path.getmtime(b) + 2):
+                os.makedirs(os.path.dirname(b), exist_ok=True)
+                shutil.copy2(a, b)
+                n += 1
+    return n
+
+
 PORTRAITS = os.path.join(DATA, 'portraits')   # <Name>_<JOB>.png or <Name>.png; your own picture works too
 GEAR_SETS = {'now': 'Wearing now', 'tp': 'TP', 'ws': 'Weapon skill', 'idle': 'Idle'}
 NO_PIL = 'Pictures need Pillow. In the bot\'s folder run: py -3 -m pip install pillow'
@@ -2991,24 +3003,26 @@ def make_bot(cfg, game):
             """v1.16.0: AutoAttack's learning: posted from a friend's PC, taken in on the release PC."""
             if now < self.state.get('learn_t', 0):
                 return
-            sync = cfg.get('learn_sync_dir') or LEARN_SYNC
-            collect = os.path.isdir(sync)
+            aa = os.path.normpath(os.path.join(game.data, '..', '..', 'autoattack', 'data'))
+            sync = cfg.get('learn_sync_dir') or os.path.join(aa, 'sync')
+            collect = PC.lower() == str(cfg['learn_keeper']).lower()
             self.state['learn_t'] = now + LOG_EVERY
             logs = os.path.join(sync, 'logs')
-            log_dir = os.path.join(game.data, '..', '..', 'autoattack', 'data', 'logs')
+            log_dir = os.path.join(aa, 'logs')
+            if collect:
+                n = await asyncio.to_thread(from_onedrive, LEARN_OLD, sync)
+                if n:
+                    log.info('AA learnings: %d newer file(s) brought over from OneDrive into %s.', n, sync)
             if collect and cfg['share_logs'] and now > self.state.get('logs_own', 0) + LEARN_EVERY - 60:   # this PC's own logs go in the same place
                 self.state['logs_own'] = now
                 mine, upto = await asyncio.to_thread(log_parts, log_dir, self.state.get('logs'), now)
                 await asyncio.to_thread(keep_logs, logs, PC, mine)
                 self.state['logs'] = upto
-                if now > self.state.get('logs_packed', 0) + 86400:
-                    self.state['logs_packed'] = now
-                    await asyncio.to_thread(pack_logs, logs, now)
+                await asyncio.to_thread(old_logs, logs, now)
                 save_json(STATE, self.state)
             ch = self.learn_chan()
             if not ch:
                 return
-            aa = os.path.normpath(os.path.join(game.data, '..', '..', 'autoattack', 'data'))
             if collect:
                 after = self.state.get('learn_after')
                 got = 0

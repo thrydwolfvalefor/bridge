@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.39.0**
+Current version: **1.39.1**
 
 ## Install
 
@@ -190,15 +190,15 @@ What was pressed, and by whom, is in `data/bot.log`.
 Each PC's AutoAttack learns mob spots, IDs and respawn times, NM timers, navigation tricks (stuck spots, escapes, doors and objects that move you), camps and routes. To get that back to the PC that builds AutoAttack releases:
 
 1. Create a private channel **#aa-learnings** on the server that only the bot can see.
-2. On a friend's PC (no OneDrive sync folder), the bot zips what AutoAttack learned (`autoattack/data/sync/` and the NM log) and posts it there **once an hour**, only when something changed.
-3. On the release PC (the one with the `mob data sync` folder), the bot checks the channel every 15 minutes and unpacks each new post into that folder. Only the known learning file names are taken, none bigger than 2 MB, and nothing in them is run.
+2. On a friend's PC, the bot zips what AutoAttack learned (`autoattack/data/sync/` and the NM log) and posts it there **once an hour**, only when something changed.
+3. On the release PC (`learn_keeper`, default `MarksPC`), the bot checks the channel every 15 minutes and unpacks each new post into `autoattack/data/sync/`. No OneDrive is used. Only the known learning file names are taken, none bigger than 2 MB, and nothing in them is run.
 4. The next AutoAttack release merges the folder into the shipped data, and everyone gets it with `aa update`.
 
 **Domain Invasion news** goes to the same channel: when a PC hears about a dragon (Unity chat, or the kill itself), the bot posts it there: could appear soon, its monsters are up, is up, killed, each with the time and the spot on the map. Every PC's card shows the newest one of its own world. `"share_di": false` turns it off.
 
-**AutoAttack's log files** (v1.39.0, needs AutoAttack v9.98) go the same way, so that problems on any PC can be looked up in one place. Every 15 minutes a friend's bot sends only what is new in `autoattack/data/logs/`, zipped (about 25 KB an hour while farming); when little is new, once an hour; nothing new, nothing. The release PC puts the parts together in `mob data sync/logs/<character>/aa_<character>_<date>_<PC>.log`, adds its own logs once an hour, and keeps them for good (zipped after 30 days). The logs hold what AutoAttack did and the commands it was given, not tells or chat. `"share_logs": false` in a PC's `data/bot_config.json` turns it off there.
+**AutoAttack's log files** (v1.39.0, needs AutoAttack v9.98) go the same way, so that problems on any PC can be looked up in one place. Every 15 minutes a friend's bot sends only what is new in `autoattack/data/logs/`, zipped (about 25 KB an hour while farming); when little is new, once an hour; nothing new, nothing. The release PC puts the parts together in `autoattack/data/sync/logs/<character>/aa_<character>_<date>_<PC>.log`, adds its own logs once an hour, and keeps a month of them. The logs hold what AutoAttack did and the commands it was given, not tells or chat. `"share_logs": false` in a PC's `data/bot_config.json` turns it off there.
 
-Settings in `data/bot_config.json`: `learn_channel` (default `aa-learnings`) and `learn_sync_dir` (default: the usual OneDrive folder).
+Settings in `data/bot_config.json`: `learn_channel` (default `aa-learnings`) and `learn_keeper` (the release PC) and `learn_sync_dir` (its folder; default `autoattack/data/sync`).
 
 ## Releasing
 
