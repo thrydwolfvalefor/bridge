@@ -164,6 +164,8 @@ carry on by itself).
            Domain Invasion dragon, a hung menu alert, Clean up.
   v1.35.0  Bot: Update Addons looks in the game what runs afterwards and says which PC it was; Update everyone
            on the Friends page, which shows whose addons are outdated.
+  v1.40.0  The Miasmal Counteragents you carry, for the farm lines of the card while you farm in Abyssea Attohwa.
+           Bot: Send logs now -- that PC's AutoAttack logs at once to #aa-learnings, and MarksPC fetches them.
   v1.39.1  Bot: no OneDrive any more: learnings and logs from the other PCs are kept in autoattack/data/sync on
            the release PC (MarksPC); logs for a month.
   v1.39.0  Bot: AutoAttack's log files from every PC go through #aa-learnings to the release PC, kept there.
@@ -177,7 +179,7 @@ carry on by itself).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.39.1'
+_addon.version = '1.40.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -1345,6 +1347,7 @@ local function build_status()
         prism_powder = count_item(items, 4164), silent_oil = count_item(items, 4165),
         red_curry = count_item(items, 5759) + count_item(items, 5765),   -- v1.9.4: the bun and its +1
         reraise3 = count_item(items, 6697), instant_warp = count_item(items, 4181),
+        counteragent = info.zone == 215 and count_item(items, 2952) or nil,   -- v1.40.0: M. Counteragent, Abyssea Attohwa
     }
     S.bag, S.pool = id_list(items.inventory), id_list(items.treasure, true)
     local buffs = {}

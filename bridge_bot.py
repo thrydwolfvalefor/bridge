@@ -88,6 +88,7 @@ BUTTONS = [
     {'label': 'AA reload', 'style': 'grey', 'commands': ['lua r autoattack'], 'row': 4},
     {'label': 'Update Addons', 'style': 'grey', 'show': 'update', 'row': 4},
     {'label': 'Clean up', 'style': 'grey', 'show': 'clean', 'row': 4},
+    {'label': 'Send logs now', 'style': 'grey', 'show': 'logs', 'row': 4},
     {'label': 'Shutdown', 'style': 'red', 'show': 'shutdown', 'row': 4},
 ]
 DEFAULTS = {
@@ -132,6 +133,7 @@ LEARN_EVERY = 3600
 # since the last post, as aalog_<PC>_<char>_<date>_<where it starts in the file>.log. Little new: once an hour.
 # The release PC puts the parts together in <sync folder>/logs/<char>/, a month of them. Text only, never run.
 LOG_EVERY, LOG_LITTLE = 900, 30000
+LOGS_ACTS, LOGS_ASKED, LOGS_THERE = ('b:sendlogsnow', 'b:logs'), ', asked for now', ' ✅ on '   # v1.40.0: Send logs now
 LOG_FILE = re.compile(r'aa_([A-Za-z]+)_(\d{4}-\d\d-\d\d)\.log')
 LOG_PART = re.compile(r'aalog_([A-Za-z0-9-]+)_([A-Za-z]+)_(\d{4}-\d\d-\d\d)_(\d+)\.log')
 LOG_MOST, LOG_POST = 4 * 1024 * 1024, 12 * 1024 * 1024   # bytes of one log / of all logs in one post
@@ -842,11 +844,18 @@ def tomb_text(a):
     return out
 
 
+def miasma_text(s):
+    """v1.40.0 (Mark, 01-01 13:31: "how many miasma counteragents he has in stock ... in the farming section"):
+    what you carry, while in Abyssea Attohwa (the only place they are for)."""
+    n = s.get('counteragent')
+    return '' if n is None else '\n🧪 Miasma Counteragents: **%d**%s' % (n, '' if n > 6 else ' ⚠️ running low' if n else ' ⚠️ none left')
+
+
 def status_block(s, f, on, now, full=False):
     """(title, text) of what the character is up to: 'Status: Farming Glavoid Shells (currently 16)'."""
     a = s.get('aa') or {}
     if on and f and f['running'] and f['age'] < 90:
-        return '🌾 Status: ' + farm_title(f), farm_text(f, full)
+        return '🌾 Status: ' + farm_title(f), farm_text(f, full) + miasma_text(s)
     since = 'Started <t:%d:R>' % (a.get('since') or 0)
     if on and a.get('mode') == 'farm':
         t, out = '🌾 Status: Farming ' + farming(a), []
@@ -2647,7 +2656,9 @@ def make_bot(cfg, game):
                      os.path.isfile(os.path.join(game.data, 'status', 'Shadowhammer.json')))
     import discord
 
-    buttons = (cfg.get('buttons') or BUTTONS)[:24]
+    buttons = (cfg.get('buttons') or BUTTONS)[:25]   # Discord's most
+    if not any('edit' in b and not b['edit'] for b in buttons):
+        buttons = buttons[:24]   # Command… still comes
     styles = {'green': discord.ButtonStyle.success, 'red': discord.ButtonStyle.danger, 'blue': discord.ButtonStyle.primary}
     none = discord.AllowedMentions.none()
     own = list(dict.fromkeys(cfg['characters'] + (cfg['farmers'] if cfg['characters'] else [])))   # the main one first
@@ -2837,6 +2848,7 @@ def make_bot(cfg, game):
             marks['mute'] = self.state.get('mute_until') or 0
             marks['di'] = self.state.setdefault('di', {})
             self.di_t, self.di_off = 0, False
+            self.learning = asyncio.Lock()
             self.card_chans, self.friends_all = set(), 0
             self.gear_bad = {}
             self.after = None   # the farm that starts again after an update
@@ -2999,13 +3011,82 @@ def make_bot(cfg, game):
                 self.next_cards = 0
                 save_json(STATE, self.state)
 
-        async def learn(self, now):
-            """v1.16.0: AutoAttack's learning: posted from a friend's PC, taken in on the release PC."""
-            if now < self.state.get('learn_t', 0):
+        def keeper(self):
+            return PC.lower() == str(cfg['learn_keeper']).lower()
+
+        async def learn(self, now, asked=False):
+            if asked or now >= self.state.get('learn_t', 0):
+                async with self.learning:   # the button and the clock: one at a time
+                    return await self.learn_now(now, asked)
+
+        async def fetch_logs(self):
+            """The release PC, after Send logs now on another PC's card: looks every 4 s until they came (2 min)."""
+            for _ in range(30):
+                await asyncio.sleep(4)
+                try:
+                    if await self.learn(time.time(), True):
+                        return
+                except (discord.HTTPException, OSError, asyncio.TimeoutError) as e:
+                    log.warning('Send logs now: %s: %s', type(e).__name__, e)
+
+        async def send_logs(self, it, name):
+            """v1.40.0 (Mark, 01-01 13:36: "if there's an issue that we need to get research right now from one of the
+            other clients"): this PC's AutoAttack logs that were not sent yet, at once."""
+            await it.response.defer(ephemeral=True, thinking=True)
+            log.info('%s (%s) -> %s: send logs now', it.user, it.user.id, name)
+            who = cfg['nicknames'].get(name, name)
+            where = '`autoattack\\data\\sync\\logs\\`'
+            folder = os.path.join(game.data, '..', '..', 'autoattack', 'data', 'logs')
+            have = sorted((m.group(2), m.group(1)) for m in map(LOG_FILE.fullmatch, os.listdir(folder) if os.path.isdir(folder) else ()) if m and m.group(1) != 'NoChar')
+            if not cfg['share_logs']:
+                text = "Sending logs is turned off on this PC (`share_logs` in its bot_config.json), kupo."
+            elif not have:
+                text = '**%s**\'s PC has no AutoAttack logs, kupo. It needs AutoAttack 9.98 or newer: press Update Addons.' % who
+            elif not self.keeper() and not self.learn_chan():
+                text = "I can't find the #%s channel, kupo." % cfg['learn_channel']
+            else:
+                text = None
+            if text:
+                await it.edit_original_response(content=text)
                 return
+            try:
+                r = await self.learn(time.time(), True)
+            except (discord.HTTPException, OSError, asyncio.TimeoutError) as e:
+                log.warning('Send logs now: %s: %s', type(e).__name__, e)
+                await it.edit_original_response(content='⚠️ The logs could not be sent, kupo: %s. Try it again in a minute.' % type(e).__name__)
+                return
+            day = time.strftime('%Y-%m-%d')
+            mine = [d for d, c in have if c == name]
+            file = 'For Claude: `%s\\aa_%s_%s_%s.log` in %s' % (name, name, mine[-1], PC, where) if mine else 'They are in %s' % where
+            if mine and mine[-1] != day:
+                file += '\n-# %s\'s newest log is from %s.' % (who, mine[-1])
+            if self.keeper():
+                await it.edit_original_response(content='✅ This is the PC that keeps the logs, and they are up to date now, kupo!\n' + file)
+                return
+            if not r:
+                sent = self.state.get('logs_sent')
+                await it.edit_original_response(content='✅ Nothing new since the last time%s, kupo: everything was sent already.\n%s' % (' (<t:%d:t>)' % sent if sent else '', file))
+                return
+            text = '📤 **%s**\'s logs up to now are sent (%d KB), kupo!' % (who, r['kb'])
+            await it.edit_original_response(content=text + ' Waiting for %s to fetch them…' % cfg['learn_keeper'])
+            t0 = time.time()
+            while time.time() < t0 + 120:
+                await asyncio.sleep(4)
+                try:
+                    m = await r['post'].channel.fetch_message(r['post'].id)
+                except discord.HTTPException:
+                    continue
+                if LOGS_THERE in m.content:
+                    await it.edit_original_response(content='✅ **%s**\'s logs up to now are on **%s** (%d KB), ready for Claude, kupo!\n%s' % (who, cfg['learn_keeper'], r['kb'], file))
+                    return
+            await it.edit_original_response(content=text + '\n⚠️ %s has not fetched them yet. Its bot does that by itself when it runs.\n%s' % (cfg['learn_keeper'], file))
+
+        async def learn_now(self, now, asked):
+            """v1.16.0: AutoAttack's learning: posted from a friend's PC, taken in on the release PC. asked: Send
+            logs now. Gives what came of that: {post, kb} on a friend's PC, True when asked-for logs came here."""
             aa = os.path.normpath(os.path.join(game.data, '..', '..', 'autoattack', 'data'))
             sync = cfg.get('learn_sync_dir') or os.path.join(aa, 'sync')
-            collect = PC.lower() == str(cfg['learn_keeper']).lower()
+            collect = self.keeper()
             self.state['learn_t'] = now + LOG_EVERY
             logs = os.path.join(sync, 'logs')
             log_dir = os.path.join(aa, 'logs')
@@ -3013,7 +3094,7 @@ def make_bot(cfg, game):
                 n = await asyncio.to_thread(from_onedrive, LEARN_OLD, sync)
                 if n:
                     log.info('AA learnings: %d newer file(s) brought over from OneDrive into %s.', n, sync)
-            if collect and cfg['share_logs'] and now > self.state.get('logs_own', 0) + LEARN_EVERY - 60:   # this PC's own logs go in the same place
+            if collect and cfg['share_logs'] and (asked or now > self.state.get('logs_own', 0) + LEARN_EVERY - 60):   # this PC's own logs go in the same place
                 self.state['logs_own'] = now
                 mine, upto = await asyncio.to_thread(log_parts, log_dir, self.state.get('logs'), now)
                 await asyncio.to_thread(keep_logs, logs, PC, mine)
@@ -3025,11 +3106,11 @@ def make_bot(cfg, game):
                 return
             if collect:
                 after = self.state.get('learn_after')
-                got = 0
+                got, came = 0, False
                 new_logs = []
                 async for m in ch.history(limit=200, after=discord.Object(after) if after else None, oldest_first=True):
-                    self.state['learn_after'] = m.id
                     if not m.content.startswith('AA learnings from ') or m.content.startswith('AA learnings from %s ' % PC):
+                        self.state['learn_after'] = m.id
                         continue
                     for a in m.attachments:
                         if not (a.filename.endswith('.zip') and a.size < 8 * 1024 * 1024):
@@ -3053,12 +3134,19 @@ def make_bot(cfg, game):
                             with open(os.path.join(d, n), 'wb') as f:
                                 f.write(z.read(zi))
                             got += 1
+                    self.state['learn_after'] = m.id   # only now: a post that could not be saved is read again
+                    if LOGS_ASKED in m.content and LOGS_THERE not in m.content:
+                        came = True
+                        try:
+                            await m.edit(content=m.content + LOGS_THERE + PC)   # the other PC waits for this
+                        except discord.HTTPException as e:
+                            log.warning('Send logs now: %s', e)
                 save_json(STATE, self.state)
                 if got:
                     log.info('AA learnings: %d file(s) from other PCs into %s.', got, sync)
                 if new_logs:
                     log.info('AA logs: %d new part(s) from other PCs (%s).', len(new_logs), ', '.join(sorted(set(new_logs))))
-                return
+                return came
             # a friend's PC: what changed goes out
             files = []
             sd = os.path.join(aa, 'sync')
@@ -3070,13 +3158,13 @@ def make_bot(cfg, game):
                 if re.fullmatch(r'\d+\.txt', n):
                     files.append((os.path.join(ld, n), 'nmlog_%s_%s' % (PC, n)))
             sig = ';'.join('%s:%d:%d' % (n, os.path.getsize(p), os.path.getmtime(p)) for p, n in sorted(files, key=lambda x: x[1]))
-            if sig == self.state.get('learn_sig') or now < self.state.get('learn_sent', 0) + LEARN_EVERY - 60:
+            if sig == self.state.get('learn_sig') or not asked and now < self.state.get('learn_sent', 0) + LEARN_EVERY - 60:
                 files = []   # nothing new, or sent within the hour
             # v1.39.0: the logs, only what is new in them
-            parts, upto = await asyncio.to_thread(log_parts, log_dir, self.state.get('logs'), now) if cfg['share_logs'] else ([], {})
-            if not files and sum(len(x[3]) for x in parts) < LOG_LITTLE and now < self.state.get('logs_sent', 0) + LEARN_EVERY - 60:
+            parts, upto = await asyncio.to_thread(log_parts, log_dir, self.state.get('logs', {} if asked else None), now) if cfg['share_logs'] else ([], {})
+            if not asked and not files and sum(len(x[3]) for x in parts) < LOG_LITTLE and now < self.state.get('logs_sent', 0) + LEARN_EVERY - 60:
                 parts = []
-            if not files and not parts:
+            if not files and not parts or asked and not parts:
                 return
             b = io.BytesIO()
             with zipfile.ZipFile(b, 'w', zipfile.ZIP_DEFLATED) as z:
@@ -3092,7 +3180,7 @@ def make_bot(cfg, game):
             b.seek(0)
             who = ', '.join(cfg['characters']) or 'this PC'
             count = len(files) + len(parts)
-            await ch.send('AA learnings from %s (%s): %d file%s%s.' % (PC, who, count, '' if count == 1 else 's', ', logs too' if parts else ''),
+            post = await ch.send('AA learnings from %s (%s): %d file%s%s%s.' % (PC, who, count, '' if count == 1 else 's', ', logs too' if parts else '', LOGS_ASKED if asked else ''),
                           file=discord.File(b, 'aa-learnings-%s-%s.zip' % (PC, time.strftime('%Y%m%d-%H%M'))), silent=True)
             if files:
                 self.state['learn_sig'], self.state['learn_sent'] = sig, now
@@ -3100,6 +3188,7 @@ def make_bot(cfg, game):
                 self.state['logs'], self.state['logs_sent'] = upto, now
             save_json(STATE, self.state)
             log.info('AA learnings: %d file(s) posted to #%s (%d KB).', count, ch.name, (size + 1023) // 1024)
+            return {'post': post, 'kb': (size + 1023) // 1024}
 
         async def tick(self, now):
             st = game.statuses()
@@ -3562,6 +3651,8 @@ def make_bot(cfg, game):
                     log.warning('everyone: %s', e)
                 return
             if len(p) != 4 or p[0] != 'bridge' or p[1] != PC:
+                if len(p) == 4 and p[3] in LOGS_ACTS and self.keeper():
+                    self.later(self.fetch_logs())   # every PC's bot hears every press: the release PC gets ready
                 return   # another PC's card
             name, act = p[2], p[3]
             self.later(self.gone_later(it) if act.startswith('i:') else self.tidy(it))   # an invite leaves the Friends page there
@@ -3644,6 +3735,8 @@ def make_bot(cfg, game):
                         await self.friends(it)
                     elif b.get('show') == 'clean':
                         await self.clean(it)
+                    elif b.get('show') == 'logs':
+                        await self.send_logs(it, name)
                     elif b.get('show') == 'mute':
                         await self.mute(it)
                     elif b.get('show') == 'shutdown':
