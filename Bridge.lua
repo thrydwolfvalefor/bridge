@@ -168,6 +168,7 @@ carry on by itself).
            Bot: Send logs now -- that PC's AutoAttack logs at once to #aa-learnings, and MarksPC fetches them.
   v1.41.0  Bot: AutoAttack's trails (the ground walked, in 3D) go to #aa-learnings too and MarksPC takes them in;
            only the learning files that changed are sent (all of them once a day).
+  v1.42.0  Bot: the NM watch logs go to #aa-learnings as what they gained only (whole once a day).
   v1.39.1  Bot: no OneDrive any more: learnings and logs from the other PCs are kept in autoattack/data/sync on
            the release PC (MarksPC); logs for a month.
   v1.39.0  Bot: AutoAttack's log files from every PC go through #aa-learnings to the release PC, kept there.
@@ -181,7 +182,7 @@ carry on by itself).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.41.0'
+_addon.version = '1.42.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

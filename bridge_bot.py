@@ -130,6 +130,10 @@ LEARN_OLD = r'C:\Users\thryd\OneDrive\Games\FFXI\mob data sync'
 # Mark's PC to pull them down and integrate them"): trails_<char>_<zone>.txt (AutoAttack 10.03+: the ground walked, in 3D)
 LEARN_OK = re.compile(r'^(mobs_[A-Za-z]+_\d+\.lua|npcs_[A-Za-z]+_\d+\.txt|nav_[A-Za-z]+\.lua|navlearn_[A-Za-z]+\.lua|routes_[A-Za-z]+\.lua|nmlog_[A-Za-z0-9-]+_\d+\.txt|trails_[A-Za-z]+_\d+\.txt)$')
 LEARN_FULL = 86400   # v1.41.0: only the files that changed go; all of them once a day (a lost post heals)
+# v1.42.0 (Mark, 01-01 15:30: "do all of that" -- "NM sighting logs: send only new lines"): the NM watch logs
+# (autoattack/data/nm_log/<zone>.txt) only grow -- only what was added goes, as nmpart_<PC>_<zone>_<start>.txt;
+# the release PC adds it to nm_log/nmlog_<PC>_<zone>.txt (whole again once a day)
+NM_PART = re.compile(r'nmpart_([A-Za-z0-9-]+)_(\d+)_(\d+)\.txt')
 LEARN_EVERY = 3600
 # v1.39.0 (Mark, 01-01 12:45: "take the log files from the friends clients and load them into the AA Learnings
 # channel so that Mark's PC can download them ... light and not too heavy"): every 15 min only what was written
@@ -197,6 +201,23 @@ def keep_logs(folder, pc, parts):
             f.write(b[max(0, at - start):])
         have[n] = start + len(b)
         save_json(book, have)
+
+
+def keep_nm(folder, pc, zone, start, b):
+    """v1.42.0, the release PC: an NM log part into <folder>/nmlog_<PC>_<zone>.txt (start 0 = the whole file)."""
+    os.makedirs(folder, exist_ok=True)
+    p = os.path.join(folder, 'nmlog_%s_%s.txt' % (pc, zone))
+    at = os.path.getsize(p) if os.path.exists(p) else 0
+    if start == 0:
+        with open(p, 'wb') as f:
+            f.write(b)
+        return
+    if start + len(b) <= at:
+        return
+    with open(p, 'ab') as f:
+        if start > at:
+            f.write(b'-- %d bytes not received --\r\n' % (start - at))
+        f.write(b[max(0, at - start):])
 
 
 def old_logs(folder, now, days=31):
@@ -3124,6 +3145,12 @@ def make_bot(cfg, game):
                             continue
                         for zi in z.infolist():
                             n = os.path.basename(zi.filename)
+                            nmp = NM_PART.fullmatch(n)   # v1.42.0
+                            if nmp:
+                                if zi.file_size <= 2 * 1024 * 1024:
+                                    await asyncio.to_thread(keep_nm, os.path.join(sync, 'nm_log'), nmp.group(1), nmp.group(2), int(nmp.group(3)), z.read(zi))
+                                    got += 1
+                                continue
                             part = LOG_PART.fullmatch(n)
                             if part:
                                 if zi.file_size <= LOG_MOST:
@@ -3157,9 +3184,25 @@ def make_bot(cfg, game):
                 if LEARN_OK.match(n):
                     files.append((os.path.join(sd, n), n))
             ld = os.path.join(aa, 'nm_log')
+            nm_parts, nm_upto = [], {}   # v1.42.0: only what the NM logs gained
+            nm_sent = {} if now > self.state.get('learn_full', 0) + LEARN_FULL else dict(self.state.get('nm_sent') or {})
             for n in (os.listdir(ld) if os.path.isdir(ld) else ()):
-                if re.fullmatch(r'\d+\.txt', n):
-                    files.append((os.path.join(ld, n), 'nmlog_%s_%s' % (PC, n)))
+                mz = re.fullmatch(r'(\d+)\.txt', n)
+                if mz:
+                    pth = os.path.join(ld, n)
+                    size = os.path.getsize(pth)
+                    at = nm_sent.get(n, 0)
+                    if size < at:
+                        at = 0
+                    if size > at:
+                        try:
+                            with open(pth, 'rb') as f:
+                                f.seek(at)
+                                chunk = f.read(min(size - at, 2 * 1024 * 1024))
+                        except OSError:
+                            continue
+                        nm_parts.append((mz.group(1), at, chunk))
+                        nm_upto[n] = at + len(chunk)
             sig = ';'.join('%s:%d:%d' % (n, os.path.getsize(p), os.path.getmtime(p)) for p, n in sorted(files, key=lambda x: x[1]))
             # v1.41.0 (Mark, 01-01 15:12: "make sure we're being efficient about all the files we're sending"): one new NPC
             # sent every zone's files (about 190) each hour -- now only the files whose size / time changed since they
@@ -3171,11 +3214,13 @@ def make_bot(cfg, game):
                 files = []   # nothing new, or sent within the hour
             elif not full:
                 files = [(p, n) for p, n in files if sent_f.get(n) != fsig[n]]
+            if not asked and now < self.state.get('learn_sent', 0) + LEARN_EVERY - 60:
+                nm_parts = []   # v1.42.0: NM log parts go with the hourly learning
             # v1.39.0: the logs, only what is new in them
             parts, upto = await asyncio.to_thread(log_parts, log_dir, self.state.get('logs', {} if asked else None), now) if cfg['share_logs'] else ([], {})
             if not asked and not files and sum(len(x[3]) for x in parts) < LOG_LITTLE and now < self.state.get('logs_sent', 0) + LEARN_EVERY - 60:
                 parts = []
-            if not files and not parts or asked and not parts:
+            if not files and not parts and not nm_parts or asked and not parts:
                 return
             b = io.BytesIO()
             with zipfile.ZipFile(b, 'w', zipfile.ZIP_DEFLATED) as z:
@@ -3184,15 +3229,20 @@ def make_bot(cfg, game):
                         z.write(p, n)
                 for char, date, start, text in parts:
                     z.writestr('aalog_%s_%s_%s_%d.log' % (PC, char, date, start), text)
+                for zone, start, chunk in nm_parts:   # v1.42.0
+                    z.writestr('nmpart_%s_%s_%d.txt' % (PC, zone, start), chunk)
             if b.tell() > 8 * 1024 * 1024:
                 log.warning('AA learnings: %d KB is too big for one post.', b.tell() // 1024)
                 return
             size = b.tell()
             b.seek(0)
             who = ', '.join(cfg['characters']) or 'this PC'
-            count = len(files) + len(parts)
+            count = len(files) + len(parts) + len(nm_parts)
             post = await ch.send('AA learnings from %s (%s): %d file%s%s%s.' % (PC, who, count, '' if count == 1 else 's', ', logs too' if parts else '', LOGS_ASKED if asked else ''),
                           file=discord.File(b, 'aa-learnings-%s-%s.zip' % (PC, time.strftime('%Y%m%d-%H%M'))), silent=True)
+            if nm_parts:   # v1.42.0
+                self.state['nm_sent'] = dict(nm_sent, **nm_upto)
+                self.state['learn_sent'] = now
             if files:
                 self.state['learn_sig'], self.state['learn_sent'] = sig, now
                 sent_f = dict(self.state.get('learn_files') or {})   # v1.41.0: what went out, file by file
