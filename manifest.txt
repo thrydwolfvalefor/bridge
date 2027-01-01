@@ -1,7 +1,7 @@
-version=1.38.0
-file=Bridge.lua 119028
+version=1.38.1
+file=Bridge.lua 119118
 file=README.md 23790
-file=bridge_bot.py 265505
+file=bridge_bot.py 265520
 file=start_bot.bat 630
 file=item_notes.txt 319665
 file=gear_review.py 14182

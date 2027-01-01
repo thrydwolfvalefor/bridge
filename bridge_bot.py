@@ -68,14 +68,14 @@ BUTTONS = [
     {'label': 'AA fight', 'style': 'green', 'farm': 'fight', 'row': 0},
     {'label': 'AA stop', 'style': 'red', 'commands': ['aa stop'], 'row': 0},
     # the character (blue: this row and the start of the next)
-    {'label': 'Home', 'style': 'blue', 'farm': 'home', 'row': 1},
     {'label': 'Inventory', 'style': 'blue', 'show': 'inventory', 'row': 1},
     {'label': 'Gear', 'style': 'blue', 'show': 'gear', 'row': 1},
     {'label': 'Stock Up', 'style': 'blue', 'farm': 'stockup', 'row': 1},
     {'label': 'Vorseals', 'style': 'blue', 'show': 'vorseals', 'row': 1},
+    {'label': 'Disband', 'style': 'blue', 'farm': 'disband', 'row': 1},
     {'label': 'Friends', 'style': 'blue', 'show': 'friends', 'row': 2},
-    {'label': 'Disband', 'style': 'blue', 'farm': 'disband', 'row': 2},
-    # garden and mules
+    # home, garden and mules (green)
+    {'label': 'Home', 'style': 'green', 'farm': 'home', 'row': 2},
     {'label': 'GH full', 'style': 'green', 'commands': ['gh full'], 'row': 2},
     {'label': 'ML smart', 'style': 'green', 'commands': ['ml smart'], 'not_on': FRIENDS, 'row': 2},
     {'label': 'ML login', 'style': 'green', 'commands': ['ml login'], 'not_on': FRIENDS, 'row': 2},
