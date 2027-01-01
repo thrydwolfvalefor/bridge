@@ -3185,7 +3185,8 @@ def make_bot(cfg, game):
                     files.append((os.path.join(sd, n), n))
             ld = os.path.join(aa, 'nm_log')
             nm_parts, nm_upto = [], {}   # v1.42.0: only what the NM logs gained
-            nm_sent = {} if now > self.state.get('learn_full', 0) + LEARN_FULL else dict(self.state.get('nm_sent') or {})
+            nm_full = now > self.state.get('nm_full', 0) + LEARN_FULL
+            nm_sent = {} if nm_full else dict(self.state.get('nm_sent') or {})
             for n in (os.listdir(ld) if os.path.isdir(ld) else ()):
                 mz = re.fullmatch(r'(\d+)\.txt', n)
                 if mz:
@@ -3242,6 +3243,8 @@ def make_bot(cfg, game):
                           file=discord.File(b, 'aa-learnings-%s-%s.zip' % (PC, time.strftime('%Y%m%d-%H%M'))), silent=True)
             if nm_parts:   # v1.42.0
                 self.state['nm_sent'] = dict(nm_sent, **nm_upto)
+                if nm_full:
+                    self.state['nm_full'] = now
                 self.state['learn_sent'] = now
             if files:
                 self.state['learn_sig'], self.state['learn_sent'] = sig, now
