@@ -96,7 +96,8 @@ DEFAULTS = {
     'allowed_users': [],    # Discord user IDs that may press buttons, besides the bot's owner
     'owner_allowed': True,  # the bot's owner may press buttons / gets the alerts
     'alerts': True, 'alerts_off': [],   # kinds you don't want: start, item, idle, gone, back, dead, full, stop,
-                                          # visitant, tell, drop, stuck, ep, low, reraise, party, plate, gear, vorseal, menu
+                                          # visitant, tell, drop, stuck, ep, low, reraise, party, plate, gear, vorseal, menu,
+                                          # memory
     'alerts_silent': ['start', 'item', 'back', 'low', 'plate'],   # these come without a sound
     'low': {'prism_powder': 12, 'silent_oil': 12, 'red_curry': 4},   # "low" alert: this many or fewer left
     'alert_users': [],  # IDs that get alerts by DM (empty: the bot's owner)
@@ -2386,6 +2387,16 @@ class Watcher:
             fl['menu_at'] = fl.get('menu_at') or now
         once('menu', 'menu', farm and fl['menu_at'] and now - fl['menu_at'] >= 90,
              '🪤 **%s** has been in a menu in %s for %d s, in the middle of a farm. Stuck, kupo?' % (n, zone, now - (fl['menu_at'] or now)))
+
+        # v1.37.0 (Mark, 12-31 20:33): the game's memory. Each warning once, until there is clearly room again
+        used, most = MEMORY.get(n) or (None, None)
+        if used and most:
+            left = most - MEM_EDGE - used
+            size = '%.1f of %d GB' % (used / 1024, most // 1024)
+            once('memory', 'mem', 50 <= left < 500 or left < 650 and fl.get('x_mem'),
+                 "🟡 **%s**'s game is getting big: %s, about %d MB left until it can crash. Restart it when it suits you, kupo!" % (n, size, left // 10 * 10))
+            once('memory', 'mem_red', left < 50 or left < 200 and fl.get('x_mem_red'),
+                 "🔴 **%s**'s game is nearly out of memory (%s) and can crash any time. Restart it soon, kupo!" % (n, size))
 
         # a farm that says it runs, and nothing comes of it
         if farm:

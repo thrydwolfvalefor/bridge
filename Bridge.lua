@@ -164,13 +164,15 @@ carry on by itself).
            Domain Invasion dragon, a hung menu alert, Clean up.
   v1.35.0  Bot: Update Addons looks in the game what runs afterwards and says which PC it was; Update everyone
            on the Friends page, which shows whose addons are outdated.
+  v1.37.0  Bot: an alert when the game's memory runs low. Each addon's memory also on a PC whose Windower doesn't
+           write its console.log: Bridge turns that on (console_log 1) before it asks.
   v1.36.0  Bot: the game's memory and each addon's at the bottom of the card (Bridge asks Windower for the
            list, lua memory, twice an hour; it goes to the console). Less work for each chat line, and memory is
            collected sooner.
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.36.0'
+_addon.version = '1.37.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -1301,14 +1303,15 @@ function M.items()
     return {inventory = all.inventory, treasure = all.treasure, gil = all.gil, ring = M.ring}
 end
 -- v1.36.0 (Mark, 12-31 20:12: "a list of memory per per add-on"): Windower writes that list to its console, and
--- the console to console.log, where the bot reads it. Without that file nothing is asked.
+-- the console to console.log, where the bot reads it.
+-- v1.37.0 (Mark, 20:33: no list on Scracheebrat's card): that file is off unless init.txt has console_log 1, so
+-- it is turned on first. Where it is on already this changes nothing.
 function M.ask_memory()
     local now = os.clock()
     M.mem_next = M.mem_next or now + 60
     if now < M.mem_next then return end
     M.mem_next = now + 1800
-    local f = io.open((windower.windower_path or '') .. 'console.log', 'r')
-    if f then f:close(); windower.send_command('lua memory') end
+    windower.send_command('console_log 1; wait 1; lua memory')
 end
 local function build_status()
     local p = windower.ffxi.get_player()
