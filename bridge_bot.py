@@ -319,6 +319,7 @@ class Game:
 
     def __init__(self, data):
         self.data, self.last, self.pos, self.items, self.kinds, self.notes = data, {}, {}, None, None, None
+        self.mog_logs = {}   # name -> its last Moglophone, out of the logs
 
     def statuses(self):
         d = os.path.join(self.data, 'status')
@@ -615,6 +616,47 @@ class Game:
             if entered or shiny:
                 res[n] = shiny, entered, entered + 72000 if entered else 0, ruspix
         return res
+
+    def moglophones(self, names=()):
+        """v1.46.0 (Mark, 01-02 09:52): name -> (has one, the next one is ready at, exact). 20 h after the last one was
+        picked up: from Bridge (data/plates), or for one from before Bridge v1.46, once, from the logs."""
+        d, res = os.path.join(self.data, 'plates'), {}
+        names = set(names) | {os.path.splitext(x)[0] for x in (os.listdir(d) if os.path.isdir(d) else ()) if x.endswith('.txt')}
+        for n in names:
+            own = {}
+            try:
+                with open(os.path.join(d, n + '.txt')) as f:
+                    own = {k: int(v) for k, v in re.findall(r'^(\w+)=(\d+)', f.read(), re.M)}
+            except OSError:
+                pass
+            got, lost = own.get('moggot', 0), own.get('moglost', 0)
+            if not got:
+                if n not in self.mog_logs:
+                    self.mog_logs[n] = self.mog_from_logs(n)
+                got = self.mog_logs[n]
+            if got:
+                res[n] = got > lost, got + 72000, True
+            elif own.get('mogready'):
+                res[n] = False, own['mogready'], False
+        return res
+
+    def mog_from_logs(self, name):
+        """When the last Moglophone was picked up, out of the chat log or AutoAttack's log of the last two days; 0 = not there."""
+        root = os.path.join(self.data, '..', '..', '..')
+        for back in (0, 1):
+            day = time.localtime(time.time() - back * 86400)
+            for path, rx in ((('logs', time.strftime(name + '_%Y.%m.%d.log', day)), rb'^\W*(\d\d:\d\d:\d\d)\W+Obtained key item: [Mm]oglophone\.'),
+                             (('addons', 'autoattack', 'data', 'logs', time.strftime('aa_' + name + '_%Y-%m-%d.log', day)),
+                              rb'^(\d\d:\d\d:\d\d)\S* .*NAV: learned how to buy moglophone from')):
+                try:
+                    with open(os.path.join(root, *path), 'rb') as f:
+                        hits = re.findall(rx, f.read(), re.M)
+                except OSError:
+                    continue
+                if hits:
+                    at = time.mktime(time.strptime(time.strftime('%Y-%m-%d ', day) + hits[-1].decode(), '%Y-%m-%d %H:%M:%S'))
+                    return int(at) if at <= time.time() else 0
+        return 0
 
     def own_gear(self, name):
         """Is there anything to compare its gear with?"""
@@ -946,6 +988,16 @@ def farm_end(s, f, on, now):
     if f and not f['running']:
         return None, '', end_line(f['at'], '')   # Bridge wasn't there to hear why
     return None
+
+
+def odyssey_line(has, m, now):
+    """'Odyssey: ...' for the card, or ''. has: the key item is there now; m: Game.moglophones()."""
+    if not m:
+        return '🎶 Odyssey: **have a Moglophone**' if has else ''
+    _, at, exact = m
+    if has:
+        return '🎶 Odyssey: **have a Moglophone** · next one %s' % ('**ready**' if now >= at else '<t:%d:R>' % at)
+    return '🎶 Odyssey: Moglophone %s' % ('**ready**' if now >= at else '%s<t:%d:R>' % ('' if exact else 'at the latest ', at))
 
 
 def status_block(s, f, on, now, full=False):
@@ -2854,7 +2906,7 @@ def make_bot(cfg, game):
     def cut(s, n):
         return s if len(s) <= n else s[:n - 1] + '…'
 
-    marks = {'mute': 0, 'plates': {}}   # what the card also shows
+    marks = {'mute': 0, 'plates': {}, 'mog': {}}   # what the card also shows
     gears = gear_review.Review(game.data)
 
     def card(name, s, now, pic=False, book=None):
@@ -2924,6 +2976,7 @@ def make_bot(cfg, game):
                 cards[0].set_footer(text=foot(s, on))
             return cards
         low = bags_party(s, cfg)   # then what has nothing to do with the farm
+        mog = odyssey_line(s.get('moglophone'), marks['mog'].get(name), now)
         if name in marks['plates']:
             shiny, _, at, ruspix = marks['plates'][name]
             plate = '🔷 Sortie: %s' % ('**have it**' if shiny else '**ready**' if now >= at else '<t:%d:R>' % at)
@@ -2931,6 +2984,8 @@ def make_bot(cfg, game):
                 part, full, exact = ruspix
                 plate += ' · 🟣 Ruspix: %s' % ('**full**' if part >= 1 else '%s%d%%, full <t:%d:R>' % ('' if exact else 'about ', part * 100, full))
             low += '\n' + plate   # right under the block
+        if mog:
+            low += '\n' + mog
         if s.get('vorseals'):
             low += '\n' + vorseal_line(s['vorseals'], s.get('dragons'))
         if domain_line(s.get('domain'), now):
@@ -3597,6 +3652,16 @@ def make_bot(cfg, game):
         async def sortie(self, now):
             """A new Sortie plate can be picked up, or Ruspix's plate is full: each said once for each entry."""
             marks['plates'] = await asyncio.to_thread(game.plates)
+            marks['mog'] = await asyncio.to_thread(game.moglophones, own)
+            said, st = self.state.setdefault('moglophone', {}), None
+            for n, (has, at, _) in marks['mog'].items():
+                if said.get(n) == at or now < at or now < marks['mute']:
+                    continue
+                said[n] = at
+                save_json(STATE, self.state)
+                st = st if st is not None else game.statuses()
+                if not has and not (st.get(n) or {}).get('moglophone') and now - at < 43200 and cfg['alerts'] and 'plate' not in cfg['alerts_off']:
+                    await self.alert("🎶 **%s**'s next Moglophone is ready, at the Pilgrim Moogle in Rabao, kupo!" % n, kind='plate')
             told, full = self.state.setdefault('plates', {}), self.state.setdefault('ruspix', {})
             for n, (_, entered, _, ruspix) in marks['plates'].items():
                 if not ruspix or ruspix[0] < 1 or full.get(n) == entered or now < marks['mute']:

@@ -169,6 +169,8 @@ carry on by itself).
   v1.43.0  Bot: while the character is dead, two red buttons instead of the card's top row, and with the alert:
            Accept raise and Go home (AutoAttack v10.10: aa ko raise / aa ko home). Everyone's aa_config.lua and
            ItemTable files as review copies on the release PC.
+  v1.46.0  The Moglophone (Odyssey): when one was picked up (the next one 20 h after that, not after going in) and
+           whether you have one. Bot: an Odyssey line on the card, and an alert.
   v1.45.1  Bot: Disband is red, next to Shutdown; Send logs now took its place.
   v1.45.0  When and why the last farm ended (from what AutoAttack says), kept over reloads: farm_end in the status;
            Bot: the last line of the card's farm section, and in the "has stopped" alert.
@@ -189,7 +191,7 @@ carry on by itself).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.45.1'
+_addon.version = '1.46.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -1239,10 +1241,36 @@ function PL.save(n, t)
     if windower.create_dir and not (windower.dir_exists and windower.dir_exists(d)) then pcall(windower.create_dir, d) end
     local f = io.open(PL.file(n), 'w')
     if not f then return end
-    for _, k in ipairs({'charge', 'entered'}) do if t[k] then f:write(k .. '=' .. math.floor(t[k]) .. '\n') end end
+    for _, k in ipairs({'charge', 'entered', 'moggot', 'moglost', 'mogready'}) do if t[k] then f:write(k .. '=' .. math.floor(t[k]) .. '\n') end end
     f:close()
 end
+-- v1.46.0 (Mark, 01-02 09:52: "an Odyssey row that shows the Moglophone timer"): the next one comes 20 h after the last
+-- one was picked up, not after it was used (Shadowhammer's log, 03-15: in at 23:30 with an older one, out after
+-- midnight, and a new one at once). moggot / moglost: picked up / used; mogready: as the Pilgrim Moogle says it
+-- ("another 20 hours", rounded up), when the pick-up wasn't seen
+function PL.mog(text)
+    local s = text:gsub('[\30\31].', ''):gsub('[%z\1-\31\127]', ''):gsub('^%W*%d%d:%d%d:%d%d%W*', '')
+    local n = me_name()
+    if not n then return end
+    local t = PL.read(n)
+    if s:match('^%W*Obtained key item: [Mm]oglophone%.') then t.moggot, t.mogready = os.time(), nil
+    elseif s:match('^%W*Lost key item: [Mm]oglophone%.') then t.moglost = os.time()
+    else
+        local h = tonumber(s:match("^%W*Pilgrim Moogle : It'll be another (%d+) hours? before I can give you another"))
+        if not h or t.moggot and os.time() - t.moggot < 72000 then return end
+        t.mogready = os.time() + h * 3600
+    end
+    PL.save(n, t)
+end
+function PL.has_mog()   -- the key item itself, looked at every 30 s
+    if not PL.mog_t or os.clock() - PL.mog_t >= 30 then
+        PL.mog_t, PL.mog_has = os.clock(), false
+        for _, k in pairs(windower.ffxi.get_key_items and windower.ffxi.get_key_items() or {}) do if k == 3212 then PL.mog_has = true end end
+    end
+    return PL.mog_has
+end
 function PL.heard(text)
+    if text:find('oglophone', 1, true) or text:find('Pilgrim Moogle', 1, true) then PL.mog(text); PL.mog_t = nil end
     if not text:find('plate', 1, true) then return end
     local s = text:gsub('[\30\31].', ''):gsub('[%z\1-\31\127]', '')
     local n = me_name()
@@ -1441,6 +1469,7 @@ local function build_status()
     S.gear, S.ffxi_path = gear_status(p.status), windower.ffxi_path   -- v1.6.0
     S.aa, S.gear_at = B.aa, M.at
     S.farm_end = B.farm_end(p.name)   -- v1.45.0
+    S.moglophone = PL.has_mog()   -- v1.46.0
     S.visitant_end = visitant_end(p)   -- v1.3.1
     S.idle = os.time() - D.idle
     -- AA's farm status (written by AutoAttack v9.14+)
