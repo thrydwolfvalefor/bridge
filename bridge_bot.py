@@ -993,11 +993,11 @@ def farm_end(s, f, on, now):
 def odyssey_line(has, m, now):
     """'Odyssey: ...' for the card, or ''. has: the key item is there now; m: Game.moglophones()."""
     if not m:
-        return '🎶 Odyssey: **have a Moglophone**' if has else ''
+        return '📣 Odyssey: **have a Moglophone**' if has else ''
     _, at, exact = m
     if has:
-        return '🎶 Odyssey: **have a Moglophone** · next one %s' % ('**ready**' if now >= at else '<t:%d:R>' % at)
-    return '🎶 Odyssey: Moglophone %s' % ('**ready**' if now >= at else '%s<t:%d:R>' % ('' if exact else 'at the latest ', at))
+        return '📣 Odyssey: **have a Moglophone** · next one %s' % ('**ready**' if now >= at else '<t:%d:R>' % at)
+    return '📣 Odyssey: Moglophone %s' % ('**ready**' if now >= at else '%s<t:%d:R>' % ('' if exact else 'at the latest ', at))
 
 
 def status_block(s, f, on, now, full=False):
@@ -3661,7 +3661,7 @@ def make_bot(cfg, game):
                 save_json(STATE, self.state)
                 st = st if st is not None else game.statuses()
                 if not has and not (st.get(n) or {}).get('moglophone') and now - at < 43200 and cfg['alerts'] and 'plate' not in cfg['alerts_off']:
-                    await self.alert("🎶 **%s**'s next Moglophone is ready, at the Pilgrim Moogle in Rabao, kupo!" % n, kind='plate')
+                    await self.alert("📣 **%s**'s next Moglophone is ready, at the Pilgrim Moogle in Rabao, kupo!" % n, kind='plate')
             told, full = self.state.setdefault('plates', {}), self.state.setdefault('ruspix', {})
             for n, (_, entered, _, ruspix) in marks['plates'].items():
                 if not ruspix or ruspix[0] < 1 or full.get(n) == entered or now < marks['mute']:

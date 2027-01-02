@@ -169,6 +169,7 @@ carry on by itself).
   v1.43.0  Bot: while the character is dead, two red buttons instead of the card's top row, and with the alert:
            Accept raise and Go home (AutoAttack v10.10: aa ko raise / aa ko home). Everyone's aa_config.lua and
            ItemTable files as review copies on the release PC.
+  v1.46.1  Bot: a megaphone for the Odyssey line.
   v1.46.0  The Moglophone (Odyssey): when one was picked up (the next one 20 h after that, not after going in) and
            whether you have one. Bot: an Odyssey line on the card, and an alert.
   v1.45.1  Bot: Disband is red, next to Shutdown; Send logs now took its place.
@@ -191,7 +192,7 @@ carry on by itself).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.46.0'
+_addon.version = '1.46.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
