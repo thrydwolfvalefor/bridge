@@ -169,6 +169,7 @@ carry on by itself).
   v1.43.0  Bot: while the character is dead, two red buttons instead of the card's top row, and with the alert:
            Accept raise and Go home (AutoAttack v10.10: aa ko raise / aa ko home). Everyone's aa_config.lua and
            ItemTable files as review copies on the release PC.
+  v1.45.1  Bot: Disband is red, next to Shutdown; Send logs now took its place.
   v1.45.0  When and why the last farm ended (from what AutoAttack says), kept over reloads: farm_end in the status;
            Bot: the last line of the card's farm section, and in the "has stopped" alert.
   v1.44.0  Bot: the card's top lines say for how many minutes the character has been up to that, in many different words.
@@ -188,7 +189,7 @@ carry on by itself).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.45.0'
+_addon.version = '1.45.1'
 _addon.commands = {'bridge'}
 
 local res = require('resources')

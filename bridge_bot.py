@@ -73,7 +73,7 @@ BUTTONS = [
     {'label': 'Gear', 'style': 'blue', 'show': 'gear', 'row': 1},
     {'label': 'Stock Up', 'style': 'blue', 'farm': 'stockup', 'row': 1},
     {'label': 'Vorseals', 'style': 'blue', 'show': 'vorseals', 'row': 1},
-    {'label': 'Disband', 'style': 'blue', 'farm': 'disband', 'row': 1},
+    {'label': 'Send logs now', 'style': 'blue', 'show': 'logs', 'row': 1},
     {'label': 'Friends', 'style': 'blue', 'show': 'friends', 'row': 2},
     # home, garden and mules (green)
     {'label': 'Home', 'style': 'green', 'farm': 'home', 'row': 2},
@@ -89,7 +89,7 @@ BUTTONS = [
     {'label': 'AA reload', 'style': 'grey', 'commands': ['lua r autoattack'], 'row': 4},
     {'label': 'Update Addons', 'style': 'grey', 'show': 'update', 'row': 4},
     {'label': 'Clean up', 'style': 'grey', 'show': 'clean', 'row': 4},
-    {'label': 'Send logs now', 'style': 'grey', 'show': 'logs', 'row': 4},
+    {'label': 'Disband', 'style': 'red', 'farm': 'disband', 'row': 4},   # v1.45.1 (Mark, 01-02 09:42): by Shutdown, red
     {'label': 'Shutdown', 'style': 'red', 'show': 'shutdown', 'row': 4},
 ]
 DEFAULTS = {
