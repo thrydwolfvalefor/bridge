@@ -21,6 +21,7 @@ import logging
 import math
 import os
 import platform
+import random
 import re
 import shutil
 import socket
@@ -116,6 +117,7 @@ DEFAULTS = {
     'learn_sync_dir': '',              # its folder for that ('' = autoattack/data/sync)
     'share_di': True,                  # v1.29.0: post Domain Invasion news there
     'share_logs': True,                # v1.39.0: send AutoAttack's log files there
+    'fun_words': True,                 # v1.44.0: Chillin, Poking the neighbors, Watching the clouds ...
     'share_configs': True,             # v1.43.0: and copies of aa_config.lua / ItemTable files, to be reviewed
 }
 # v1.16.0 (Mark, 12-30 16:28: "a way to get all the learnings from Joe and Bugsy's PCs for auto attack
@@ -1172,6 +1174,88 @@ def headline(s, f, on, now, cfg):
         return 'Fighting', True
     return {'fighting': 'Fighting', 'walking': 'Wandering around', 'resting': 'Resting', 'riding': 'Riding',
             'talking': 'Chatting with the locals'}.get(act, 'Chillin'), True
+
+
+# v1.44.0 (Mark, 01-02 09:06: "a lot of different words to use there ... something silly like poking the neighbors or
+# watching the clouds", 09:07: "but to still get the meaning around ... farming ... as long as we understand there's
+# still a farm going on"): what the card says for each headline(). {} = what is farmed / who is there.
+WORDS = {
+    'Chillin': """Chillin|Relaxing|Poking the neighbors|Watching the clouds|Counting Chocobos|Twiddling thumbs|Loafing about
+        |Taking it easy|Doing absolutely nothing|Staring into space|Daydreaming|Napping standing up|Humming a tune
+        |Whistling badly|Admiring the scenery|Admiring own boots|Pretending to be a statue|Holding up a wall
+        |Waiting for something shiny|Kicking pebbles|Counting pebbles|Cloud watching, found a Mandragora|Soaking up the sun
+        |Smelling the flowers|Practicing heroic poses|Flexing at nobody|Judging everyone's outfits|People watching
+        |Thinking deep thoughts|Thinking about lunch|Snacking|Sipping tea|Polishing the armor|Sharpening things that are sharp
+        |Untangling a fishing line|Looking for the any key|Wondering what this button does|Forgot what we came here for
+        |Making shadow puppets|Talking to a rock|Losing a staring contest with a rock|Teaching a crab to dance
+        |Annoying the Moogle|Avoiding chores|Procrastinating like a pro|Lollygagging|Vegging out|Idling with style
+        |Being decorative|Blending in with the scenery|Catching some rays|Chasing butterflies, mentally|Stretching
+        |Yawning|Perfecting the art of laziness|On a coffee break|On a break from the break|Writing bad poetry
+        |Rehearsing a victory dance|Counting gil that isn't there|Plotting world domination|Waiting for the airship
+        |Enjoying the breeze|Listening to the birds|Drawing in the dirt|Guarding this exact spot|Standing around heroically""",
+    'Wandering around': """Wandering around|Out for a stroll|Stretching the legs|Going places|On the move|Taking the scenic route
+        |Totally not lost|Walking in circles|Following own nose|Getting the steps in|Roaming about|Sightseeing
+        |Off on an adventure|Running errands|Wearing out the boots|Exploring|Marching along|Looking for a shortcut
+        |Ignoring the map|Trotting along""",
+    'Chatting with the locals': """Chatting with the locals|Gossiping with the locals|Haggling with a shopkeeper|Bothering the locals
+        |Nodding politely at a local|Swapping stories with the locals|Asking a local for directions|Talking someone's ear off
+        |Listening to a very long story|Catching up on the local gossip|Telling tall tales to the locals|Making small talk
+        |Charming the locals|Pretending to read the dialogue|Interviewing the townsfolk|Talking shop""",
+    'Resting': """Resting|Catching some breath|Taking a knee|Licking some wounds|Having a breather|Recharging|Putting the feet up
+        |Resting the eyes|Sitting this one out|Nursing some bruises|Taking five""",
+    'Riding': """Riding|Saddled up|Galloping along|Riding into the sunset|Enjoying the ride|Giddy up!|Wind in the hair
+        |In the saddle|Letting someone else do the walking|Trotting in style""",
+    'Dead': """Dead|Dead, kissing the dirt|Dead, taking a dirt nap|Face down in the dirt|KO'd, counting stars|Dead, blaming the healer
+        |Dead, blaming the lag|Dead, inspecting the floor|Dead, it was a trap|KO'd, send help|Dead as a doornail|Mostly dead
+        |Dead, but still good looking|KO'd, tasting the floor|Dead, that looked easier on paper|Dead, waiting for a Raise
+        |KO'd, zigged instead of zagged|Dead, regretting everything|Dead, hugging the ground|KO'd, the mob sends its regards""",
+    'Fighting': """Fighting|Cracking skulls|Swinging at things|Settling a disagreement|Throwing down|Picking a fight|Kicking tail
+        |Bonking monsters|In the thick of battle|Teaching a monster some manners|Trading blows|Making a monster's day worse
+        |Brawling|Hitting it until it drops loot""",
+    'Farming EP': """Farming EP|Grinding EP|Soaking up EP|Stacking up EP|Piling up EP|Hoarding EP|Turning monsters into EP
+        |Chasing that EP|On an EP diet""",
+    'EP farming with {}': """EP farming with {}|Grinding EP with {}|Soaking up EP with {}|Stacking up EP with {}|Splitting the EP with {}
+        |Hoarding EP with {}|Turning monsters into EP with {}""",
+    'Farming {}': """Farming {}|Out farming {}|Busy farming {}|Happily farming {}|Still farming {}|Hard at work farming {}
+        |Farm duty: {}|Farming {}, no slacking|Farming {} like a champ|Farming {} until the cows come home
+        |Farming {}, wish us luck|Farming {} with a smile""",
+}
+WORDS = {k: [' '.join(x.split()) for x in v.split('|')] for k, v in WORDS.items()}
+WORDS_FOR = 600   # the same words for this long, then others
+
+
+def fun_words(head, name, since, now):
+    """Other words for a headline(): another set each time, and others again every 10 min; none comes back before all
+    of them were there. The same for the same moment, so the card doesn't flicker."""
+    key, what = head, ''
+    if head not in WORDS:
+        for t in ('EP farming with ', 'Farming '):
+            if head.startswith(t):
+                key, what = t + '{}', head[len(t):]
+                break
+        else:
+            return head
+    words = WORDS[key][:]
+    random.Random('%s %d %s' % (name, since, key)).shuffle(words)
+    return words[max(0, int(now - since)) // WORDS_FOR % len(words)].replace('{}', what)
+
+
+def status_minutes(book, n, head, now):
+    """v1.44.0 (Mark, 01-02 09:02: "put a number of minutes there that shows how long it's been that status"): since
+    when the character `n` has been up to `head`, for the card's top lines: ' · 12 min'. Something else for less than
+    a minute (a few steps, a word with a Moogle, a reload) does not start the count again. book is kept over restarts;
+    after 10 min without the bot nobody knows what happened: it counts from now."""
+    key = 'EP' if head.startswith(('EP farming', 'Farming EP')) else head   # whoever else is there
+    b = book.get(n)
+    if not b or now - b['seen'] > 600 or now < b['seen'] - 60:
+        b = book[n] = {'key': key, 'since': now}
+    elif b['key'] != key:
+        old = b.get('was')   # [key, since, when it stopped]
+        since = old[1] if old and old[0] == key and now - old[2] < 60 else now
+        b.update(was=[b['key'], b['since'], now], key=key, since=since)
+    b['seen'] = now
+    m = int(now - b['since']) // 60
+    return ' · ' + ('just now' if m < 1 else '%d min' % m if m < 60 else '%d h %d min' % (m // 60, m % 60))
 
 
 def answer(lines, n=12, size=1700):
@@ -2721,7 +2805,7 @@ def make_bot(cfg, game):
     marks = {'mute': 0, 'plates': {}}   # what the card also shows
     gears = gear_review.Review(game.data)
 
-    def card(name, s, now, pic=False):
+    def card(name, s, now, pic=False, book=None):
         """The embeds of a card. A picture in the corner narrows every line of its embed, so with a
         portrait the name lines get an embed of their own and the rest keeps the full width."""
         s = s or {}
@@ -2735,8 +2819,13 @@ def make_bot(cfg, game):
             return [e]
         f = farm_info(s, now)
         head, says_how = headline(s, f, on, now, cfg)
+        words, mins = head, ''
+        if on and book is not None:
+            mins = status_minutes(book, name, head, now)
+            if cfg['fun_words']:
+                words = fun_words(head, name, book[name]['since'], now)
         # bold, not a title or headings: Discord puts a gap after those. Then one empty line.
-        top = ['**%s**' % x for x in (name, job_line(s), location(s, cfg), cut(head, 120)) if x]
+        top = ['**%s**' % x for x in (name, job_line(s), location(s, cfg), cut(words, 120) + mins) if x]
         top.append('Updated <t:%d:R>' % int(s.get('updated') or 0))   # only counts in a description, not in the footer
         cards = [e]
         if pic:
@@ -2905,7 +2994,7 @@ def make_bot(cfg, game):
                 self.state.update(load_json(STATE, {}))
             except ValueError:
                 pass
-            self.friends_on = []
+            self.friends_on, self.doing_saved = [], 0
             self.watch, self.owners, self.shown = Watcher(cfg['alerts_off'], cfg['low']), set(), {}
             self.chan, self.said, self.next_cards, self.next_plates = None, None, 0, 0
             marks['mute'] = self.state.get('mute_until') or 0
@@ -3419,7 +3508,10 @@ def make_bot(cfg, game):
         async def show(self, slot, name, s, now):
             pic = self.pic(name, s)
             stamp = (pic, os.path.getmtime(pic)) if pic else None
-            e = card(name, s, now, bool(pic))
+            e = card(name, s, now, bool(pic), self.state.setdefault('doing', {}))
+            if now - self.doing_saved > 60:
+                self.doing_saved = now
+                save_json(STATE, self.state)
             dead = bool(s) and s.get('status') == 'dead' and age(s, now) <= FRESH
             d = [x.to_dict() for x in e], stamp, dead
             # the picture goes up only when it is new; an edit without it keeps the one there

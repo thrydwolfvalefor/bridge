@@ -169,6 +169,7 @@ carry on by itself).
   v1.43.0  Bot: while the character is dead, two red buttons instead of the card's top row, and with the alert:
            Accept raise and Go home (AutoAttack v10.10: aa ko raise / aa ko home). Everyone's aa_config.lua and
            ItemTable files as review copies on the release PC.
+  v1.44.0  Bot: the card's top lines say for how many minutes the character has been up to that, in many different words.
   v1.41.0  Bot: AutoAttack's trails (the ground walked, in 3D) go to #aa-learnings too and MarksPC takes them in;
            only the learning files that changed are sent (all of them once a day).
   v1.42.0  Bot: the NM watch logs go to #aa-learnings as what they gained only (whole once a day).
@@ -185,7 +186,7 @@ carry on by itself).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.43.0'
+_addon.version = '1.44.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
