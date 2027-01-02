@@ -169,6 +169,8 @@ carry on by itself).
   v1.43.0  Bot: while the character is dead, two red buttons instead of the card's top row, and with the alert:
            Accept raise and Go home (AutoAttack v10.10: aa ko raise / aa ko home). Everyone's aa_config.lua and
            ItemTable files as review copies on the release PC.
+  v1.45.0  When and why the last farm ended (from what AutoAttack says), kept over reloads: farm_end in the status;
+           Bot: the last line of the card's farm section, and in the "has stopped" alert.
   v1.44.0  Bot: the card's top lines say for how many minutes the character has been up to that, in many different words.
   v1.41.0  Bot: AutoAttack's trails (the ground walked, in 3D) go to #aa-learnings too and MarksPC takes them in;
            only the learning files that changed are sent (all of them once a day).
@@ -186,7 +188,7 @@ carry on by itself).
 ]]
 _addon.name = 'Bridge'
 _addon.author = 'Shadowhammer'
-_addon.version = '1.44.0'
+_addon.version = '1.45.0'
 _addon.commands = {'bridge'}
 
 local res = require('resources')
@@ -579,8 +581,54 @@ end
 -- ---------------------------------------------------------------------------
 local AA_STOP = {'PARTY: STOP:', 'LOW HP STOP', 'main loop died 5 times', 'You were defeated',
                  'FIGHT mode off', 'fight mode off', 'farm beads stopped'}
+-- v1.45.0 (Mark, 01-02 09:22: "the very last line should be added when a farm finishes ... why it stopped and when it
+-- stopped"): the farm's own last words. The steps of a pop farm end with such a line too: not those (AA's farm file
+-- says that the pop farm runs)
+function B.end_file(n) return windower.addon_path .. 'data/farm_end_' .. n .. '.txt' end
+function B.farm_end(n)
+    if B.ended and B.ended.name == n then return B.ended.at and B.ended or nil end
+    B.ended = {name = n}
+    local f = io.open(B.end_file(n), 'r')
+    if f then
+        local at, what, why, got = f:read('*l'), f:read('*l'), f:read('*l'), f:read('*l')
+        f:close()
+        if tonumber(at) and what and why then B.ended = {name = n, at = tonumber(at), what = what, why = why, got = got or ''} end
+    end
+    return B.ended.at and B.ended or nil
+end
+function B.stepping(n)
+    local f = io.open(windower.windower_path .. 'addons/autoattack/data/remote/' .. n .. '_farm.txt', 'r')
+    local l = f and f:read('*l') or ''
+    if f then f:close() end
+    local y, m, d, h, i, s, on = l:match('^(%d+)-(%d+)-(%d+) (%d+):(%d+):(%d+) (%a+)')
+    return on == 'running' and os.time() - os.time({year = y, month = m, day = d, hour = h, min = i, sec = s}) < 100
+        and not l:find('running beads', 1, true)
+end
+function B.farm_heard(s)
+    local n = me_name()
+    if not n then return end
+    local l = s:match('%[AA%]%s*' .. n .. ': (.+)$') or s:match('%[AA%]%s*(farm tomb stopped.*)$')
+    local what, why, got
+    if l then
+        what, why, got = l:match('^pop farm (.-) stopped %((.*)%) %-%- (.*)$')
+        if not what and l:match('^farm beads stopped') then what, why, got = 'beads', 'aa stop or aa farm stop', l:match('stopped %-%- (.*)$') or '' end
+        if not what and B.aa and B.aa.what == 'tomb' then
+            if l:match('^farm tomb stopped') then what, why = 'tomb', 'aa stop or aa farm stop'
+            elseif l:find('not downstairs after 30 min', 1, true) then what, why = 'tomb', 'the party was not downstairs after 30 min'
+            elseif l:find('no camps known yet', 1, true) then what, why = 'tomb', 'no camps known yet' end
+            if what then got = string.format('%d kills', B.aa.kills or 0) end
+        end
+        if not what and not B.stepping(n) then what, why, got = l:match('^farm (.-) stopped %((.*)%) %-%- (.*)$') end
+    end
+    if not what or why:match('^restarting') then return end   -- it goes on by itself
+    B.ended = {name = n, at = os.time(), what = what, why = why, got = (got or ''):gsub('%.%s*$', '')}
+    local f = io.open(B.end_file(n), 'w')
+    if f then f:write(table.concat({B.ended.at, what, why, B.ended.got}, '\n') .. '\n'); f:close() end
+end
+
 local function aa_heard(s)
     if not (s:find('[AA]', 1, true) or s:find('[AutoAttack]', 1, true)) then return end
+    B.farm_heard(s)
     -- v1.30.0: aa farm tomb: the party's aa fight and aa stop between two camps belong to it
     if s:find(': farm tomb -- you lead', 1, true) or s:find(': farm tomb is running (', 1, true) then
         if not (B.aa and B.aa.what == 'tomb') then B.aa = {mode = 'farm', what = 'tomb', since = os.time(), k0 = TOT.kills, e0 = TOT.ep} end
@@ -1391,6 +1439,7 @@ local function build_status()
     S.di, S.world = VR.di, VR.world(info.server)   -- v1.29.0
     S.gear, S.ffxi_path = gear_status(p.status), windower.ffxi_path   -- v1.6.0
     S.aa, S.gear_at = B.aa, M.at
+    S.farm_end = B.farm_end(p.name)   -- v1.45.0
     S.visitant_end = visitant_end(p)   -- v1.3.1
     S.idle = os.time() - D.idle
     -- AA's farm status (written by AutoAttack v9.14+)

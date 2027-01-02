@@ -703,6 +703,8 @@ def farm_info(s, now):
     text = [l.strip() for l in lines[1:]]
     t = time.mktime(time.strptime(m.group(1), '%Y-%m-%d %H:%M:%S'))
     f = {'running': not m.group(2), 'at': t, 'age': now - t, 'farm': None, 'lines': text}
+    if ((s.get('farm_end') or {}).get('at') or 0) > t:   # v1.45.0: AA writes its file every 30 s only
+        f['running'] = False
 
     def find(rx):
         return next((x for x in (re.search(rx, l) for l in text) if x), None)
@@ -905,6 +907,47 @@ def miasma_text(s):
     return '' if n is None else '\n🧪 Miasma Counteragents: **%d**%s' % (n, '' if n > 6 else ' ⚠️ running low' if n else ' ⚠️ none left')
 
 
+# v1.45.0 (Mark, 01-02 09:22: "farm stopped XXXX ... it should include why it stopped and when it stopped")
+END_WHY = (   # AutoAttack's words -> ours
+    (r'done: (.+)', None), (r'//aa stop|aa farm stop|aa stop or aa farm stop', 'stopped by hand'),
+    (r'aa stop', 'stopped by party chat or a tell'), (r'no visitant status', 'Visitant status ran out'),
+    (r'zone change', 'you left the zone'), (r'crafting M\. Counteragent', 'to craft Miasmal Counteragents'),
+    (r'(\d+) steps in a row did not work', r'\1 steps in a row did not work'))
+
+
+def end_why(why):
+    """(the farm reached its goal, why it ended)."""
+    for rx, to in END_WHY:
+        m = re.fullmatch(rx, why)
+        if m:
+            return to is None, m.group(1) if to is None else m.expand(to)
+    return False, why
+
+
+def end_line(at, why, done=False):
+    return '%s **Farm %s** <t:%d:%s> (<t:%d:R>)%s' % ('🏁' if done else '🛑', 'completed' if done else 'stopped', at,
+                                                     't' if time.time() - at < 72000 else 'f', at, ': ' + why[:200] if why else '')
+
+
+def farm_end(s, f, on, now):
+    """(what ended, its last numbers, the line that says when and why) of the last farm, or None."""
+    e, a = s.get('farm_end') or {}, s.get('aa') or {}
+    lost = None   # it ended without a word: (last word, what)
+    if f and f['running'] and f['age'] >= 90:
+        lost = f['at'], None
+    if not on and a.get('mode') == 'farm' and (s.get('updated') or 0) > (lost or (0,))[0]:
+        lost = s['updated'], farming(a)
+    if lost and lost[0] > (e.get('at') or 0) + 60:
+        return lost[1], '', end_line(lost[0], 'AutoAttack went silent (game closed or addon unloaded?)' if on else 'the game was closed')
+    if e.get('at'):
+        done, why = end_why(str(e.get('why')))
+        pop = f and not f.get('di') and plain(f.get('item') or '') == plain(str(e.get('what')))
+        return None if pop else farming({'what': e.get('what')}), e.get('got') or '', end_line(e['at'], why, done)
+    if f and not f['running']:
+        return None, '', end_line(f['at'], '')   # Bridge wasn't there to hear why
+    return None
+
+
 def status_block(s, f, on, now, full=False):
     """(title, text) of what the character is up to: 'Status: Farming Glavoid Shells (currently 16)'."""
     a = s.get('aa') or {}
@@ -923,12 +966,17 @@ def status_block(s, f, on, now, full=False):
         if farming(a) == 'Domain Invasion' and dragon_totals(s):
             out.append(dragon_totals(s))
         return t, '\n'.join(out + [since])
+    end = farm_end(s, f, on, now)
     if on and a.get('mode') and s.get('idle', 0) < 300:
         w = a.get('what')
         return '⚔️ Status: ' + doing(a).replace('aa ', 'AA ') + (' ' + w if w and w.startswith('with ') else ''), (
-            'Hunting %s\n' % w if w and not w.startswith('with ') else '') + since
+            'Hunting %s\n' % w if w and not w.startswith('with ') else '') + since + (
+                # a farm that stops by itself leaves AutoAttack defending you
+                '\n' + end[2] if end and now - (s.get('farm_end') or {}).get('at', 0) < 10800 else '')
+    if end and end[0]:   # another farm than the one in AutoAttack's farm file
+        return '⏹️ Status: Not farming', '\n'.join(x for x in ('Last: ' + end[0], first_up(end[1]), end[2]) if x)
     if f and f['lines']:
-        return '⏹️ Status: Not farming', 'Last: %s\n%s' % (farm_title(f).replace('Farming ', '').replace('(currently', '(had'), farm_text(dict(f, running=False), full))
+        return '⏹️ Status: Not farming', 'Last: %s\n%s' % (farm_title(f).replace('Farming ', '').replace('(currently', '(had'), farm_text(dict(f, running=False), full) + ('\n' + end[2] if end else ''))
     return '⏹️ Status: Not farming', 'Nothing is running.'
 
 
@@ -2564,6 +2612,10 @@ class Watcher:
             fl['pace'] = pace(s)
         tail = '\n' + fl['pace'] if fl.get('pace') else ''
 
+        def ended(secs):   # v1.45.0: why, when AutoAttack just said so
+            e = s.get('farm_end') or {}
+            return '\n' + ('🏁 Completed: ' if end_why(str(e.get('why')))[0] else 'Why: ') + end_why(str(e.get('why')))[1] if now - (e.get('at') or 0) < secs else ''
+
         # farms (AA's farm status)
         f = farm_info(s, now)
         live = bool(f and f['running'] and f['age'] < 90)
@@ -2586,7 +2638,7 @@ class Watcher:
             fl['farm'] = None
             say('stop', ("🌾 **%s**'s %s has stopped%s, kupo!" if not (f and f['running']) else
                          "🔇 **%s**'s %s%s has gone quiet: no word from AutoAttack for 3 min, kupo!") % (
-                n, name, ' (%d so far)' % have if have is not None else '') + tail)
+                n, name, ' (%d so far)' % have if have is not None else '') + ended(600) + tail)
 
         # aa fight / pull / assist and the other farms (not the steps of a farm above)
         a = s.get('aa') or {}
@@ -2605,7 +2657,7 @@ class Watcher:
             fl.update(aa=key, aa_last=a.get('since'), beads=a.get('beads') or 0)
         elif fl.get('aa') and (idle or not key):
             say('idle' if idle else 'stop', ('⏸️ **%s** has had nothing to fight for 5 min (%s), kupo!' if idle else "🛑 **%s**'s %s has stopped, kupo!") % (
-                n, doing({'mode': fl['aa'][0]})) + tail)
+                n, doing({'mode': fl['aa'][0]})) + (ended(600) if fl['aa'][0] == 'farm' and not idle else '') + tail)
             fl['aa'] = None
         if fl.get('aa') and (a.get('beads') or 0) > fl.get('beads', 0):
             say('item', '✨ **%s** earned {:,} escha beads: {:,} from %d dragon%s so far, kupo!'.format(a['beads'] - fl['beads'], a['beads']) % (n, a.get('dragons') or 1, '' if (a.get('dragons') or 1) == 1 else 's'), True)

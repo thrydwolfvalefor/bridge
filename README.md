@@ -4,7 +4,7 @@ Bridge is a Windower 4 addon for FFXI that lets apps outside the game see what y
 
 It works through plain files, so anything that can read and write a file can use it. It runs on its own, so it keeps working even when another addon such as AutoAttack has crashed. It can reload that addon.
 
-Current version: **1.44.0**
+Current version: **1.45.0**
 
 ## Install
 
@@ -154,6 +154,8 @@ The bot photographs the game window itself. If Windows doesn't allow that, it as
 **Sortie plates** on the card: the normal plate is ready 20 hours after you enter Sortie. Ruspix's plate fills only with the time you could have entered and didn't (1 second for every 5), so from empty it is full 5 days after your last entry. Bridge reads the game's own numbers when you enter; until it has seen one entry on this PC the line says "about" (from FindAll). Entering from another PC isn't seen here.
 
 The top lines say what the character is up to and for how long (**Chillin · 12 min**). Something else for less than a minute does not start the count again. The words change every 10 minutes and each time (Relaxing, Poking the neighbors, Watching the clouds ...); a farm always says what is farmed. `"fun_words": false` in `data/bot_config.json` keeps the plain ones.
+
+When a farm has ended, the last line of its section says so, with the time and the reason (**Farm stopped** 9:22 AM (5 minutes ago): Visitant status ran out, or **Farm completed** ...). The "has stopped" alert gives the reason too.
 
 The bottom of the card shows the PC and how Bridge, AutoAttack, GearSwap, FindAll and GardenHelper (and MuleLogger on Shadowhammer's PCs) are doing there: **Not loaded**, **Outdated** (GitHub has a newer version than the one running) and **Updated**. Bridge asks the addons every 30 seconds, GitHub is looked up every 2 minutes. **Update Addons** loads and updates them all.
 
